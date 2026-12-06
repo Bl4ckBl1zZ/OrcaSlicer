@@ -220,6 +220,13 @@ const std::map<std::string, ParameterClass>& classes_by_path()
         {"printer_install.models[].vendor", source({"printer_list_models"})},
         {"printer_uninstall.models", source({"printer_list_models"})},
         {"printer_uninstall.models[].vendor", source({"printer_list_models"})},
+        // The printers of the Device tab and print hosts, by the ids printer_device_list gives, and their trays.
+        {"printer_device_status.printer", source({"printer_device_list"})},
+        {"printer_device_status.wait_s", kFree},
+        {"printer_device_send.printer", source({"printer_device_list"})},
+        {"printer_device_send.ams_mapping[].tray", source({"printer_device_status"})},
+        {"printer_device_send.options.file_name", kFree},
+        {"printer_device_control.printer", source({"printer_device_list"})},
         // Input: a chord is the caller's; the menu an input opens is listed by the same call made without popup_item.
         {"keyboard_press.keys", kFree},
         {"widget_click.popup_item", source({"widget_click"})},

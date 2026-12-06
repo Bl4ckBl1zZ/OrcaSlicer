@@ -198,6 +198,13 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/McpTools.hpp
     GUI/Mcp/McpPluginCaller.cpp
     GUI/Mcp/McpPluginCaller.hpp
+    GUI/Mcp/Printers/HostClient.cpp
+    GUI/Mcp/Printers/PrintSend.cpp
+    GUI/Mcp/Printers/PrinterAccess.cpp
+    GUI/Mcp/Printers/PrinterRegistry.cpp
+    GUI/Mcp/Printers/Printers.hpp
+    GUI/Mcp/Printers/SendConfirm.cpp
+    GUI/Mcp/Printers/SendConfirm.hpp
     GUI/Mcp/Tools/AppTools.cpp
     GUI/Mcp/Tools/CatalogTools.cpp
     GUI/Mcp/Tools/FilamentTools.cpp
@@ -206,6 +213,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/PlateTools.cpp
     GUI/Mcp/Tools/PluginTools.cpp
     GUI/Mcp/Tools/PresetTools.cpp
+    GUI/Mcp/Tools/PrinterDeviceTools.cpp
     GUI/Mcp/Tools/PrinterTools.cpp
     GUI/Mcp/Tools/ProjectTools.cpp
     GUI/Mcp/Tools/RecordingTools.cpp

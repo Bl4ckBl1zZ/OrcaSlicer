@@ -287,6 +287,10 @@ with the same preference. `filament_sync_ams` refuses a printer of another model
 | `print_pause` | Pause that printer's print, as the Device tab's Pause does |  |
 | `print_resume` | Resume its paused print, as the tab's Resume does |  |
 | `print_stop` | Stop its print, as the tab's Stop does, without the tab's question |  |
+| `printer_device_list` | Every printer the app knows, Bambu Lab printers and print hosts, by opaque id, with state, trays and compatibility | `probe_hosts` |
+| `printer_device_status` | One printer's live status, selecting a Bambu Lab printer in the Device tab to receive it | `printer`, `wait_s` |
+| `printer_device_send` | Send a sliced plate to one of them once the person confirms it | `printer`, `plate`, `ams_mapping`, `options` |
+| `printer_device_control` | Pause, resume or stop its print; a stop once the person confirms it | `printer`, `action`: pause, resume, stop |
 
 ### Plugins
 
@@ -739,6 +743,37 @@ reports, and `printer_status` reads it. `printer_test_host` asks the print host 
 connection settings as they stand; a cloud host that wants a login is a failed test with the host's message, since
 logging in stays in the printer's connection dialog.
 
+### The printer_device commands
+
+`printer_device_list`, `printer_device_status`, `printer_device_send` and `printer_device_control`
+(`Tools/PrinterDeviceTools.cpp`, on `Mcp/Printers/`) reach any printer the app knows, not only the one the Device tab
+is connected to: Bambu Lab printers from the device manager (LAN discovery and the cloud account) and printer presets
+with a print host, whose status is asked over HTTP from OctoPrint and Moonraker. They exist so an agent can run a
+print end to end, and they are shaped by what must not happen without the person:
+
+- Three Preferences switches, all off by default, in AI features: `mcp_printer_read` lets the two reads run,
+  `mcp_printer_send` the send and the control, and `mcp_printer_send_unattended`, which counts only while
+  `mcp_printer_send` is on, lets sends and stops go without asking. `preferences_set` refuses all three and their
+  checkboxes are hidden from automation, so only the person changes them; a call they do not allow is refused
+  `printer_access_disabled`.
+- Nothing that identifies the person's printers or account leaves the app: no access codes, API keys, serial
+  numbers, IP addresses, host names or account data. A printer is named by an opaque id, a salted hash whose salt
+  stays in the data folder, and errors from a print host have its address replaced.
+- Every send and every stop waits for the person's answer in a confirmation window (`Mcp/Printers/SendConfirm.hpp`):
+  the plate's picture, the printer, the filament-to-tray mapping and the options, with Send or Stop print, Cancel,
+  and a five-minute timeout. The window is named `kHiddenFromAutomation`, so no tool, rule or replay can answer it;
+  Cancel is its default button and its Send wakes up only after a second. One window is open at a time, and at most
+  three more requests wait behind it (`rate_limited`).
+- What can be checked is checked before the person is asked, and again before the transfer: a current slice, the
+  printer online and idle, the plate sliced for that printer (`compatibility`), the trays loaded with the plate's
+  materials. The file sent is a private copy written before asking, so what the person confirms is what is sent.
+
+A Bambu Lab printer is sent the plate with the app's own `PrintJob`, over LAN or the cloud, on a worker of its own;
+a print host gets an upload through `PrintHost`. A send or a stop lasts until the person answers and the transfer
+ends, so a client gets a job envelope once it outlives its budget, and `job_cancel` withdraws a request the person has
+not answered. pause and resume go at once. Status reaches the app only from the Bambu Lab printer selected in the
+Device tab, so `printer_device_status` selects the printer it reads, as a click there does.
+
 ### Every action and the call it makes
 
 An action's id is `orca_command:<key>:orca`, under the key of the menu item it was: a command's own action
@@ -859,31 +894,31 @@ How the actions are made and found is in mcp-server.md, Speed Dial catalog.
 
 Each command runs under a guard (mcp-server.md, Threading):
 
-- **Inspect**, 29 commands: the lists and reads, `app_state`, `app_wait`, `app_log`, `printer_status`,
+- **Inspect**, 31 commands: the lists and reads, `app_state`, `app_wait`, `app_log`, `printer_status`,
   `window_screenshot`, `widget_list`, `replay_export` and the three recording commands. They run behind a
   modal dialog and inside another call.
 - **Recover**, 9 commands: `job_cancel`, `window_set`, `dialog_answer`, `dialog_auto_answer`, and the input
   commands that act on what is on screen, `widget_click`, `widget_set_value`, `keyboard_press`,
   `mouse_gesture` and `webview_run_javascript`. They act on a modal dialog that holds the app; aimed outside
   the topmost dialog, the input commands are held to the mutate rules.
-- **Mutate**, the other 97. A call is refused while a modal dialog is open, or while it would run inside
+- **Mutate**, the other 99. A call is refused while a modal dialog is open, or while it would run inside
   another call's nested loop, and changes to the project are refused while a slice, an export or a
   background job holds it.
 
 Access labels, which `tools/list` sends as MCP's annotations (mcp-server.md, Tool catalog, says why each is
 set as it is):
 
-- **read_only**, 25 commands: `tool_list`, `tool_describe`, `action_list`, `app_state`, `app_wait`, `app_log`,
+- **read_only**, 27 commands: `tool_list`, `tool_describe`, `action_list`, `app_state`, `app_wait`, `app_log`,
   `preferences_get`, `project_get_settings`, `filament_list`, `object_list`, `plate_get_settings`, `plate_list`,
   `plate_slice_stats`, `preset_list`, `settings_list`, `settings_list_pages`, `settings_get`, `printer_list_models`, `printer_status`,
-  `plugin_list`, `window_list`, `window_screenshot`, `script_list_api`, `script_describe_api` and `widget_list`. These are idempotent too, and so
+  `printer_device_list`, `printer_device_status`, `plugin_list`, `window_list`, `window_screenshot`, `script_list_api`, `script_describe_api` and `widget_list`. These are idempotent too, and so
   is `dialog_auto_answer`.
 - **destructive**, 3: `preset_delete` and `plugin_uninstall`, whose every call removes what a person made,
   with no undo, and `print_stop`, which ends a print with no question.
-- **open_world**, 21, which can reach a printer, the cloud account or the network: `tool_call`, `action_run`,
+- **open_world**, 25, which can reach a printer, the cloud account or the network: `tool_call`, `action_run`,
   `replay_run` and `script_run` through what they run; `app_open_web_page`, `app_check_for_updates`,
   `preset_save`, `preset_delete`, `preset_sync`, `filament_sync_ams`, `print_start`, `printer_send`,
-  `printer_test_host`, `print_pause`, `print_resume`, `print_stop`, `plugin_enable`, `plugin_reload`,
+  `printer_test_host`, `print_pause`, `print_resume`, `print_stop`, the four `printer_device` commands, `plugin_enable`, `plugin_reload`,
   `plugin_uninstall`, `plugin_refresh` and `webview_run_javascript`. `printer_status` reads what the app holds and
   is not among them.
 

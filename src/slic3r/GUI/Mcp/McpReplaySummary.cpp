@@ -153,7 +153,9 @@ void flag_effects(Builder& b, const std::string& key, const json& args)
         b.flag(StepFlag::ChangesPresets);
     // Their dialogs print on a printer or send it a file, and the job commands pause, resume or stop its print;
     // printer_test_host only asks the host whether it answers, and printer_status reads what the app holds.
-    if (one_of(key, {"print_start", "printer_send", "print_pause", "print_resume", "print_stop"}))
+    // printer_device_send and printer_device_control send a printer a job or a job command.
+    if (one_of(key, {"print_start", "printer_send", "print_pause", "print_resume", "print_stop", "printer_device_send",
+                     "printer_device_control"}))
         b.flag(StepFlag::SendsToPrinter);
 }
 

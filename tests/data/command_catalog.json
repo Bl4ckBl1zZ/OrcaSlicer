@@ -6927,6 +6927,210 @@
   },
   {
    "completion": "immediate",
+   "description": "List the printers the app knows: Bambu Lab printers (LAN discovery and the cloud account) and printer presets with a print host (OctoPrint, Moonraker, PrusaLink...). Needs the Preferences switch \"Allow AI agents to read printer status\", which is off by default and which only the person can switch on: refused `printer_access_disabled` otherwise. Reply: printers, each with `id` (opaque and stable; the other printer_device commands take it), name, kind (bambu or the host type), connection (lan, cloud or host), model, online, state (idle, preparing, printing, paused, finished, failed, error, offline, unknown), nozzle, filament trays (label A1..D4, HT1.., ext, ext2; type, color, remain_percent, empty) and compatibility with the selected printer preset ({compatible, reasons, warnings}); and `selected_printer_preset`. A Bambu Lab printer that is not the one selected in the Device tab shows its last status (status_age_s, null where none came): printer_device_status reads it live. Print hosts are asked over HTTP, for up to 8 seconds, unless probe_hosts is false. Access codes, serial numbers, addresses and account data never appear.",
+   "destructive": false,
+   "group": "Printers and prints",
+   "guard": "inspect",
+   "has_own_action": false,
+   "idempotent": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "probe_hosts": {
+      "description": "Ask OctoPrint and Moonraker hosts for their state. Default true; false gives the last state they answered.",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "key": "printer_device_list",
+   "listed": true,
+   "open_world": true,
+   "operations": [],
+   "read_only": true,
+   "title": "List the printers"
+  },
+  {
+   "completion": "immediate",
+   "description": "Read one printer's status: online, state, job {name, percent, layer, remaining_s}, temperatures (nozzle and bed, current and target), nozzle, filament trays, errors (HMS codes with messages, print errors) and compatibility with the selected printer preset. Needs the Preferences switch \"Allow AI agents to read printer status\". A Bambu Lab printer reports its status only while it is the printer selected in the Device tab: the call selects it, as a click there does (which disconnects the LAN printer selected before), and waits up to wait_s for its first report; `live` says whether the values are current, and `note` says what the call did. Print hosts (OctoPrint, Moonraker) are asked over HTTP; other host types report state unknown. Refused: `printer_not_found` and `ambiguous_printer` for a printer that printer_device_list does not list, or lists twice under that name.",
+   "destructive": false,
+   "group": "Printers and prints",
+   "guard": "inspect",
+   "has_own_action": false,
+   "idempotent": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "printer": {
+      "description": "The printer's id from printer_device_list, or its exact name.",
+      "type": "string"
+     },
+     "wait_s": {
+      "description": "Seconds to wait for a Bambu Lab printer's live status. Default 10.",
+      "maximum": 30,
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "printer"
+    ],
+    "type": "object"
+   },
+   "key": "printer_device_status",
+   "listed": true,
+   "open_world": true,
+   "operations": [],
+   "read_only": true,
+   "title": "Read a printer's status"
+  },
+  {
+   "completion": "immediate",
+   "description": "Send a sliced plate to a printer that printer_device_list lists, once the person confirms it in a window of the app, which shows the plate's picture, the printer, the filament-to-tray mapping, the estimated time and the options; nothing is sent unless they press Send. Where the person also switched on \"Send print jobs without asking me\", no window opens and the plate is sent once the checks pass: send only what the person asked for. Needs the Preferences switch \"Allow AI agents to send print jobs\", which is off by default and which only the person can switch on: refused `printer_access_disabled` otherwise. Checked before asking, refused with nothing sent: `not_sliced` or `slice_stale` for a plate with no current slice (slice it with `plate_slice`), `busy_slicing`, `printer_offline`, `printer_status_unknown` for a Bambu Lab printer with no recent status (call printer_device_status first), `printer_busy`, `printer_incompatible` for a printer the plate was not sliced for, `tray_empty`, `filament_type_mismatch` for a tray with another material, `incomplete_mapping`, `tray_not_found`, `no_matching_tray`, `no_storage`, `post_processing_not_supported` and `rate_limited` while more requests wait for the person. Another color is only a warning, which the window shows. Bambu Lab printers: without ams_mapping the app matches the trays itself; with it, it names a tray for every filament the plate uses. Print hosts get the G-code and start it unless options.start_print is false. The call lasts until the person answers (5 minutes at most) and the file is sent, and replies with a job to wait on when it lasts longer than a call: the reply has outcome sent, or the error has outcome declined (the person said no: do not send it again unless they ask), timed_out, not_sent, failed or cancelled. `job_cancel` withdraws a request the person has not answered.",
+   "destructive": false,
+   "group": "Printers and prints",
+   "guard": "mutate",
+   "has_own_action": false,
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "ams_mapping": {
+      "description": "Bambu Lab printers: the tray that feeds each filament the plate uses. Default: the app's own matching.",
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "filament": {
+         "description": "The project's filament, 1-based.",
+         "maximum": 32,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "tray": {
+         "description": "The tray's label from printer_device_status: A1..D4, HT1.., ext or ext2.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "filament",
+        "tray"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "options": {
+      "additionalProperties": false,
+      "description": "How the printer prints the plate.",
+      "properties": {
+       "bed_leveling": {
+        "description": "Bambu Lab printers. Default auto.",
+        "enum": [
+         "auto",
+         "on",
+         "off"
+        ],
+        "type": "string"
+       },
+       "file_name": {
+        "description": "Print hosts: the file's name on the host. Default <project>_plate_<n>.gcode.",
+        "type": "string"
+       },
+       "flow_calibration": {
+        "description": "Bambu Lab printers. Default auto.",
+        "enum": [
+         "auto",
+         "on",
+         "off"
+        ],
+        "type": "string"
+       },
+       "start_print": {
+        "description": "Print hosts: start printing after the upload. Default true.",
+        "type": "boolean"
+       },
+       "storage": {
+        "description": "Bambu Lab printers: where the printer keeps the file. Default auto.",
+        "enum": [
+         "auto",
+         "sdcard",
+         "internal"
+        ],
+        "type": "string"
+       },
+       "timelapse": {
+        "description": "Bambu Lab printers: record a timelapse. Default false.",
+        "type": "boolean"
+       },
+       "use_ams": {
+        "description": "Bambu Lab printers: false prints from the external spool. Default true.",
+        "type": "boolean"
+       }
+      },
+      "type": "object"
+     },
+     "plate": {
+      "description": "Default: the current plate.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "printer": {
+      "description": "The printer's id from printer_device_list, or its exact name.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "printer"
+    ],
+    "type": "object"
+   },
+   "key": "printer_device_send",
+   "listed": true,
+   "open_world": true,
+   "operations": [],
+   "read_only": false,
+   "title": "Send a plate to a printer"
+  },
+  {
+   "completion": "immediate",
+   "description": "Pause, resume or stop the print running on a printer that printer_device_list lists. Needs the Preferences switch \"Allow AI agents to send print jobs\". pause and resume are sent at once and reply outcome sent: printer_device_status shows the effect. stop waits for the person's answer in a window of the app first, as printer_device_send does (not where sends go without asking), and replies outcome stopped, or an error with outcome declined, timed_out or cancelled; a stopped print cannot be resumed. Refused: `invalid_state` when a Bambu Lab printer cannot do it now (nothing printing, already paused...), `control_failed` when the printer or host refuses the command, `unsupported_printer` for a host other than OctoPrint or Moonraker.",
+   "destructive": false,
+   "group": "Printers and prints",
+   "guard": "mutate",
+   "has_own_action": false,
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "action": {
+      "description": "What to do with the print.",
+      "enum": [
+       "pause",
+       "resume",
+       "stop"
+      ],
+      "type": "string"
+     },
+     "printer": {
+      "description": "The printer's id from printer_device_list, or its exact name.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "printer",
+     "action"
+    ],
+    "type": "object"
+   },
+   "key": "printer_device_control",
+   "listed": true,
+   "open_world": true,
+   "operations": [],
+   "read_only": false,
+   "title": "Pause, resume or stop a printer's print"
+  },
+  {
+   "completion": "immediate",
    "description": "The plugins, as the Plugins window lists them: each with its key (which the other plugin commands take), name, version (the one installed, else the latest offered), installed (a package is on disk), enabled (loaded: the row's switch), status (Activated, Error, RuntimeError, Inactive or Loading), source (local, subscribed, mine or orphaned), capabilities (a loaded plugin's: name, type, enabled) and error.",
    "destructive": false,
    "examples": [

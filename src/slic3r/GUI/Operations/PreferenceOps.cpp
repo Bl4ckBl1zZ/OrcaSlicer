@@ -195,6 +195,22 @@ std::vector<Preference> build_table()
     port.own_row     = true; // it shows the port the server is on, and moves the server
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
     port.refused     = L("%1%: changing the port moves the MCP server the agents connect to.");
+    // What agents may do with printers (Mcp/Printers/Printers.hpp). Only the person decides: the dialog hides these
+    // checkboxes from automation and a call may not write them.
+    // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+    const char* printers_refused = L("%1%: only the user decides whether AI agents may reach printers.");
+    t.checkbox("mcp_printer_read", L("Allow AI agents to read printer status"),
+               {L("AI agents connected to the MCP server may list your printers and read their status, temperatures and filament. "
+                  "Access codes, serial numbers and addresses are never shared.")})
+        .refused = printers_refused;
+    t.checkbox("mcp_printer_send", L("Allow AI agents to send print jobs"),
+               {L("AI agents connected to the MCP server may send sliced plates to your printers, and pause, resume or stop their "
+                  "prints. Each print job and each stop waits for your confirmation.")})
+        .refused = printers_refused;
+    t.checkbox("mcp_printer_send_unattended", L("Send print jobs without asking me"),
+               {L("Print jobs and stops that AI agents ask for go ahead without the confirmation window. Applies only while AI "
+                  "agents may send print jobs.")})
+        .refused = printers_refused;
     // The switch that lets Python scripts run unrestricted is changed only in its own window, hidden from automation, so
     // its row has no control named after a key and is not in this table.
 

@@ -89,6 +89,8 @@ void register_plate_tools(CommandCatalog& catalog);
 void register_preset_tools(CommandCatalog& catalog);    // Presets and settings
 void register_filament_tools(CommandCatalog& catalog);
 void register_printer_tools(CommandCatalog& catalog);   // Printers and prints
+// The printer_device commands (PrinterDeviceTools.cpp), which register_printer_tools() adds to its place.
+void register_printer_device_tools(CommandCatalog& catalog);
 void register_plugin_tools(CommandCatalog& catalog);
 void register_view_tools(CommandCatalog& catalog);      // View and windows
 void register_recording_tools(CommandCatalog& catalog); // Recordings, replays and scripts

@@ -4,7 +4,8 @@
 // printer, and printer_test_host asks the printer's print host whether it answers, as the Test button of its
 // connection dialog does. What is printed or sent is left to the dialog, which a client answers with the dialog
 // tools. printer_status reads what the Device tab shows of the printer it is connected to, and print_pause,
-// print_resume and print_stop send that printer the tab's job commands.
+// print_resume and print_stop send that printer the tab's job commands. The printer_device commands
+// (PrinterDeviceTools.cpp) reach any printer the app knows instead, behind the person's Preferences switches.
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
@@ -440,6 +441,8 @@ void register_printer_tools(CommandCatalog& catalog)
         "PAUSE, PREPARE or SLICING.",
         R"json([{"title": "Stop the print", "calls": [{"tool": "print_stop", "args": {}}]}])json",
         true));
+
+    register_printer_device_tools(catalog);
 }
 
 }}} // namespace Slic3r::GUI::Mcp
