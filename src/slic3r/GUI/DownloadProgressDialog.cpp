@@ -48,7 +48,7 @@ DownloadProgressDialog::DownloadProgressDialog(wxString title)
     wxString install_failed_url = wxT("https://wiki.bambulab.com/en/software/bambu-studio/failed-to-get-network-plugin");
 
     wxString download_failed_msg = _L("Failed to download the plug-in. Please check your firewall settings and VPN software and retry.");
-    wxString install_failed_msg = _L("Failed to install the plug-in. The plug-in file may be in use. Please restart OrcaSlicer and try again. Also check whether it is blocked or has been deleted by anti-virus software.");
+    m_install_failed_msg = _L("Failed to install the plug-in. The plug-in file may be in use. Please restart OrcaSlicer and try again. Also check whether it is blocked or has been deleted by anti-virus software.");
 
     SetBackgroundColour(*wxWHITE);
     wxBoxSizer *m_sizer_main = new wxBoxSizer(wxVERTICAL);
@@ -98,9 +98,9 @@ DownloadProgressDialog::DownloadProgressDialog(wxString title)
 
     wxBoxSizer* sizer_install_failed = new wxBoxSizer(wxVERTICAL);
 
-    auto m_statictext_install_failed = new wxStaticText(m_panel_install_failed, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0);
+    m_statictext_install_failed = new wxStaticText(m_panel_install_failed, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0);
     m_statictext_install_failed->SetForegroundColour(*wxBLACK);
-    m_statictext_install_failed->SetLabel(format_text(m_statictext_install_failed, install_failed_msg,FromDIP(360)));
+    m_statictext_install_failed->SetLabel(format_text(m_statictext_install_failed, m_install_failed_msg,FromDIP(360)));
     m_statictext_install_failed->Wrap(FromDIP(360));
 
     sizer_install_failed->Add(m_statictext_install_failed, 0, wxALIGN_CENTER | wxALL, 5);
@@ -184,6 +184,15 @@ bool DownloadProgressDialog::Show(bool show)
         Bind(EVT_INSTALL_NETWORK_FAILED, [this](wxCommandEvent& evt) {
             m_status_bar->change_button_label(_L("Close"));
             m_status_bar->set_progress(0);
+            // Orca: show the installer's own reason when it reported one (e.g. WSL missing),
+            // the generic hint otherwise. The reason may be longer than the fixed-height page.
+            const wxString reason = evt.GetString().empty() ? m_install_failed_msg : evt.GetString();
+            m_statictext_install_failed->SetLabelText(format_text(m_statictext_install_failed, reason, FromDIP(360)));
+            m_statictext_install_failed->Wrap(FromDIP(360));
+            m_simplebook_status->SetMaxSize(wxSize(FromDIP(400), -1));
+            m_simplebook_status->InvalidateBestSize();
+            GetSizer()->SetSizeHints(this);
+            Layout();
             this->m_simplebook_status->SetSelection(2);
             m_status_bar->set_cancel_callback_fina(
                 [this]() {

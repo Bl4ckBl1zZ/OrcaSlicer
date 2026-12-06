@@ -1430,6 +1430,29 @@ std::string GUI_App::get_plugin_url(std::string name, std::string country_code)
     return url;
 }
 
+// Orca: the reason a Linux runtime installation failed, worded for the plug-in install dialog.
+static std::string linux_runtime_install_error(const SlicerLinuxRuntime::RuntimeCommandResult& runtime)
+{
+#if defined(_WIN32)
+    if (runtime.exit_code == SlicerLinuxRuntime::wsl_required_exit_code)
+        return _u8L("WSL 2 is required for the Bambu network plug-in. Run \"wsl --install\" as Administrator, restart Windows and try again.");
+#endif
+    // The end of the installer output names the step that failed.
+    std::string output = boost::algorithm::trim_copy(runtime.output);
+    constexpr size_t max_output_size = 600;
+    if (output.size() > max_output_size) {
+        size_t start = output.size() - max_output_size;
+        while (start < output.size() && (static_cast<unsigned char>(output[start]) & 0xC0) == 0x80)
+            ++start; // do not cut a UTF-8 sequence
+        output = "..." + output.substr(start);
+    }
+    if (output.empty())
+        // TRN %1% is the exit code of the installer script.
+        return format(_u8L("Failed to set up the Linux runtime for the network plug-in (exit code %1%)."), runtime.exit_code);
+    // TRN %1% is the exit code of the installer script, %2% the last lines it printed.
+    return format(_u8L("Failed to set up the Linux runtime for the network plug-in (exit code %1%):\n%2%"), runtime.exit_code, output);
+}
+
 static std::string decode(std::string const& extra, std::string const& path = {}) {
     char const* p = extra.data();
     char const* e = p + extra.length();
@@ -1623,7 +1646,8 @@ int GUI_App::download_plugin(std::string name, std::string package_name, Install
     return result;
 }
 
-int GUI_App::install_plugin(std::string name, std::string package_name, InstallProgressFn pro_fn, WasCancelledFn cancel_fn)
+int GUI_App::install_plugin(std::string name, std::string package_name, InstallProgressFn pro_fn, WasCancelledFn cancel_fn,
+                            std::string* error_message)
 {
     bool cancel = false;
     std::string target_file_path = (fs::temp_directory_path() / package_name).string();
@@ -1819,11 +1843,14 @@ int GUI_App::install_plugin(std::string name, std::string package_name, InstallP
             BOOST_LOG_TRIVIAL(warning) << "[install_plugin] Linux runtime package not refreshed: " << sync_reason;
 
         BOOST_LOG_TRIVIAL(info) << "[install_plugin] Linux runtime: installing/verifying the runtime";
+        if (pro_fn) { pro_fn(InstallStatusRuntimeSetup, 60, cancel); }
         const auto runtime = SlicerLinuxRuntime::install_wsl_runtime(
             plugin_folder, data_dir_path / "ota" / "plugins",
             [this, &cancel_fn]() { return m_networking_cancel_update || (cancel_fn && cancel_fn()); });
         if (!runtime.ok()) {
             BOOST_LOG_TRIVIAL(error) << "[install_plugin] Linux runtime installation failed, exit code " << runtime.exit_code;
+            if (error_message && !runtime.canceled)
+                *error_message = linux_runtime_install_error(runtime);
             if (pro_fn) { pro_fn(InstallStatusUnzipFailed, 0, cancel); }
             return InstallStatusUnzipFailed;
         }
@@ -4224,7 +4251,6 @@ bool GUI_App::on_init_network(bool try_backup)
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Linux runtime: Linux plug-in not downloaded yet";
             config_version.clear();
         }
-        bool linux_runtime_repair_tried = false;
 
         if (config_version.empty()) {
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": no version configured, need to download";
@@ -4278,17 +4304,12 @@ bool GUI_App::on_init_network(bool try_backup)
                 }
             } else {
                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": on_init_network, load dll failed";
-                // Orca: Linux runtime. The usual cause is the WSL distro (removed, never imported
-                // on this machine, or stale after a rootfs update); import it once and try again.
-                if (SlicerLinuxRuntime::enabled() && !linux_runtime_repair_tried) {
-                    linux_runtime_repair_tried = true;
-                    const boost::filesystem::path data_dir_path(data_dir());
-                    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Linux runtime: installing/verifying the runtime and retrying";
-                    if (SlicerLinuxRuntime::install_wsl_runtime(data_dir_path / "plugins", data_dir_path / "ota" / "plugins").ok()) {
-                        load_agent_dll = Slic3r::NetworkAgent::initialize_network_module(false, config_version);
-                        goto __retry;
-                    }
-                }
+                // Orca: Linux runtime. The usual cause is the WSL distro (removed, never imported on this
+                // machine, or stale after a rootfs update). Importing it can take minutes, so it is not
+                // repaired here on the UI thread: the plug-in is flagged for reinstall below, and the
+                // install dialog sets the runtime up again in its background job, with progress.
+                if (SlicerLinuxRuntime::enabled())
+                    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": Linux runtime: plug-in did not load, the runtime will be set up again on reinstall";
                 // A failed install can leave the config naming a build that never made it to disk;
                 // fall back to the installed latest instead of dropping the user into the re-download
                 // flow. Only when the configured library is genuinely absent, though - a pinned series
@@ -5292,12 +5313,15 @@ void GUI_App::ShowDownNetPluginDlg() {
         auto iter = std::find_if(dialogStack.begin(), dialogStack.end(), [](auto dialog) {
             return dynamic_cast<DownloadProgressDialog *>(dialog) != nullptr;
         });
-        if (iter != dialogStack.end())
+        if (iter != dialogStack.end()) {
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": a plug-in download dialog is already open, raising it";
+            (*iter)->Raise();
             return;
+        }
         DownloadProgressDialog dlg(_L("Downloading Bambu Network Plug-in"));
         dlg.ShowModal();
-    } catch (std::exception &) {
-        ;
+    } catch (std::exception &e) {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": failed to show the plug-in download dialog: " << e.what();
     }
 }
 

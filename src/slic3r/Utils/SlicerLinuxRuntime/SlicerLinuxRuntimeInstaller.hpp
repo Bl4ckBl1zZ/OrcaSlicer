@@ -23,6 +23,9 @@ boost::filesystem::path runtime_package_dir();
 // Returns false, with a reason, when a file could not be copied.
 bool sync_runtime_package(const boost::filesystem::path& component_dir, std::string* reason = nullptr);
 
+// Exit code of install_runtime.ps1 when WSL 2 is missing or unusable on the machine.
+constexpr int wsl_required_exit_code = 3;
+
 struct RuntimeCommandResult
 {
     int         exit_code{-1};
