@@ -5,6 +5,8 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include <wx/event.h>
+#include <wx/string.h>
+#include <string>
 #include <functional>
 #include <boost/log/trivial.hpp>
 #include <boost/filesystem/operations.hpp>
@@ -94,15 +96,22 @@ void UpgradeNetworkJob::process(Ctl &ctl)
         return;
     }
 
+    std::string install_error;
     result = wxGetApp().install_plugin(
         name, package_name,
         [this, &ctl](int state, int percent, bool &cancel) {
         if (state == InstallStatusInstallCompleted) {
             update_status(ctl, percent, _u8L("Installed successfully"));
+        } else if (state == InstallStatusRuntimeSetup) {
+#ifdef _WIN32
+            update_status(ctl, percent, _u8L("Setting up the Linux runtime (WSL). This can take several minutes…"));
+#else
+            update_status(ctl, percent, _u8L("Setting up the Linux runtime. This can take several minutes…"));
+#endif
         } else {
             update_status(ctl, percent, _u8L("Installing"));
         }
-        }, cancel_fn);
+        }, cancel_fn, &install_error);
 
     if (ctl.was_canceled()) {
         update_status(ctl, 0, _u8L("Canceled"));
@@ -115,6 +124,7 @@ void UpgradeNetworkJob::process(Ctl &ctl)
     if (result != 0) {
         update_status(ctl, 0, _u8L("Install failed"));
         wxCommandEvent event(EVT_INSTALL_NETWORK_FAILED);
+        event.SetString(wxString::FromUTF8(install_error)); // empty when there is no specific reason
         event.SetEventObject(m_event_handle);
         wxPostEvent(m_event_handle, event);
         return;

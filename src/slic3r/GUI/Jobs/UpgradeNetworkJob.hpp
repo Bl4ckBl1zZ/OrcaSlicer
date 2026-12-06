@@ -21,6 +21,7 @@ enum PluginInstallStatus {
     InstallStatusDownloadCompleted = 2,
     InstallStatusUnzipFailed = 3,
     InstallStatusInstallCompleted = 4,
+    InstallStatusRuntimeSetup = 5, // Orca: the Linux runtime the plug-in runs in is being set up
 };
 
 typedef std::function<void(int status, int percent, bool& cancel)> InstallProgressFn;
