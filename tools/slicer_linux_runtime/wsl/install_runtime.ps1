@@ -10,6 +10,18 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Exit code the application recognises as "WSL 2 is missing or unusable on this machine".
+$WslRequiredExitCode = 3
+
+function Exit-WslRequired([string]$Detail) {
+    $message = 'WSL 2 is required for the Bambu network plug-in. Run "wsl --install" as Administrator, restart Windows and try again.'
+    if (-not [string]::IsNullOrWhiteSpace($Detail)) {
+        $message += "`n" + $Detail
+    }
+    [Console]::Error.WriteLine($message)
+    exit $WslRequiredExitCode
+}
+
 function Get-ScriptDir {
     if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
         return $PSScriptRoot
@@ -261,7 +273,7 @@ $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 
 $wsl = Join-Path $env:WINDIR 'System32\wsl.exe'
 if (!(Test-Path $wsl)) {
-    throw 'wsl.exe not found'
+    Exit-WslRequired 'wsl.exe not found'
 }
 
 if (-not $SkipCopyToPluginDir) {
@@ -336,10 +348,10 @@ if (!(Test-Path $bootstrapPath)) {
     throw 'Missing package file: slicer_linux_runtime_wsl_run_host.sh'
 }
 
-try {
-    & $wsl --status | Out-Null
-} catch {
-    throw 'WSL is not ready. Run as Administrator once and enable Microsoft-Windows-Subsystem-Linux and VirtualMachinePlatform, then reboot.'
+# wsl.exe ships with Windows even when WSL is not installed; only its exit code tells.
+$wslStatus = Invoke-NativeCapture $wsl @('--status')
+if ($wslStatus.ExitCode -ne 0) {
+    Exit-WslRequired $wslStatus.Combined
 }
 
 Convert-FileToLf $bootstrapPath

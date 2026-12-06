@@ -16,6 +16,8 @@
 #include <wx/textctrl.h>
 #include <wx/statline.h>
 #include <wx/simplebook.h>
+#include <wx/stattext.h>
+#include <wx/string.h>
 #include "Widgets/Button.hpp"
 #include "BBLStatusBar.hpp"
 #include "BBLStatusBarSend.hpp"
@@ -53,6 +55,8 @@ public:
 	std::shared_ptr<BBLStatusBarSend> m_status_bar;
     std::unique_ptr<Worker>           m_worker;
     wxPanel *                         m_panel_download;
+    wxStaticText *                    m_statictext_install_failed{nullptr};
+    wxString                          m_install_failed_msg;
 
 protected:
     virtual std::unique_ptr<UpgradeNetworkJob> make_job();

@@ -327,6 +327,10 @@ jobs:
       - name: Build and install OrcaSlicer
         timeout-minutes: 300
         shell: pwsh
+        env:
+          # The release the build is published as, which the update check compares to the
+          # releases of this repository (src/slic3r/GitCommitHash.cmake). Empty for a manual run.
+          ORCA_RELEASE_TAG: ${{ needs.release-tag.outputs.tag }}
         run: |
           if (Get-Command ccache -ErrorAction SilentlyContinue) { ccache -z }
           # One compiler per logical processor. Ninja's default of two more would only add
@@ -648,6 +652,9 @@ jobs:
         run: ./tools/slicer_linux_runtime/ci/stage_linux_runtime.sh "$RUNNER_TEMP/linux-runtime"
 
       - name: Build OrcaSlicer
+        env:
+          # As for Windows: the release the update check compares to the releases.
+          ORCA_RELEASE_TAG: ${{ needs.release-tag.outputs.tag }}
         run: |
           if command -v ccache >/dev/null 2>&1; then ccache -z || true; fi
           ./build_release_macos.sh -s -n -x -j 3 -a arm64 -t 10.15

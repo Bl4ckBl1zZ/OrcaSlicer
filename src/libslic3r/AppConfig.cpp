@@ -59,7 +59,9 @@ using namespace nlohmann;
 
 namespace Slic3r {
 
-static const std::string VERSION_CHECK_URL = "https://check-version.orcaslicer.com/latest";
+// Orca: this build's own releases, not upstream OrcaSlicer's. A list rather than /releases/latest,
+// which leaves out pre-releases.
+static const std::string VERSION_CHECK_URL = "https://api.github.com/repos/" ORCA_UPDATE_REPO "/releases?per_page=30";
 static const std::string PROFILE_UPDATE_URL = "https://check-version.orcaslicer.com/profile";
 
 constexpr const char* CONFIG_ORCA_UPDATER_URL = "orca_updater_url";
@@ -751,6 +753,11 @@ void AppConfig::set_defaults()
         set_bool("installed_networking", false);
     }
 
+    // Bambu Cloud is enabled by default next to Orca Cloud. Only a missing key gets the default,
+    // so a user who turned Bambu Cloud off in Preferences (stored as "orca") keeps that choice.
+    if (get(SETTING_CLOUD_PROVIDERS).empty())
+        set(SETTING_CLOUD_PROVIDERS, "orca;bbl");
+
 #ifdef __linux__
     if (get("window_buttons_on_left").empty())
         set_bool("window_buttons_on_left", false);
@@ -1063,18 +1070,6 @@ std::string AppConfig::load(bool read_only)
             }
             if (it_section->second.empty())
                 m_storage.erase(it_section);
-        }
-
-        // Default for new installs
-        if (get(SETTING_CLOUD_PROVIDERS).empty()) {
-            // Migrate add bbl cloud if installed_networking is true
-            bool enable_bbl_cloud = get_bool("installed_networking");
-            if (enable_bbl_cloud) {
-                // Legacy Bambu-only user: give them both providers
-                set(SETTING_CLOUD_PROVIDERS, "orca;bbl");
-            } else {
-                set(SETTING_CLOUD_PROVIDERS, "orca");
-            }
         }
     }
 

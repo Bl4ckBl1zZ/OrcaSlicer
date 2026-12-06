@@ -65,6 +65,25 @@ TEST_CASE("Outline preferences survive save and reload independently of selectio
     CHECK(reloaded.get(SETTING_OPENGL_SELECTION_OUTLINE_COLOR) == "#FF8000");
 }
 
+TEST_CASE("Bambu Cloud is enabled by default and stays off once the user disables it", "[AppConfig][CloudProviders]")
+{
+    ScopedDataDir data_dir("cloud-providers");
+    save_main_thread_id();
+    AppConfig config;
+    CHECK(config.has_cloud_provider("orca"));
+    CHECK(config.has_cloud_provider("bbl"));
+
+    config.remove_cloud_provider("bbl");
+    config.set_defaults();
+    CHECK(config.has_cloud_provider("orca"));
+    CHECK_FALSE(config.has_cloud_provider("bbl"));
+
+    config.save();
+    AppConfig reloaded;
+    REQUIRE(reloaded.load().empty());
+    CHECK_FALSE(reloaded.has_cloud_provider("bbl"));
+}
+
 TEST_CASE("AppConfig network version helpers", "[AppConfig]") {
     AppConfig config;
 
