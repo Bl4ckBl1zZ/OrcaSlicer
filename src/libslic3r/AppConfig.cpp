@@ -59,7 +59,9 @@ using namespace nlohmann;
 
 namespace Slic3r {
 
-static const std::string VERSION_CHECK_URL = "https://check-version.orcaslicer.com/latest";
+// Orca: this build's own releases, not upstream OrcaSlicer's. A list rather than /releases/latest,
+// which leaves out pre-releases.
+static const std::string VERSION_CHECK_URL = "https://api.github.com/repos/" ORCA_UPDATE_REPO "/releases?per_page=30";
 static const std::string PROFILE_UPDATE_URL = "https://check-version.orcaslicer.com/profile";
 
 constexpr const char* CONFIG_ORCA_UPDATER_URL = "orca_updater_url";

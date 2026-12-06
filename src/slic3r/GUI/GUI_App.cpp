@@ -256,6 +256,7 @@
 #include "TerminalDialog.hpp"
 #include "libslic3r/Format/STEP.hpp"
 #include "libslic3r/Semver.hpp"
+#include "libslic3r/AppRelease.hpp"
 #include "slic3r/GUI/ActionRegistry.hpp"
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/ConfigWizard.hpp"
@@ -306,6 +307,8 @@ typedef BOOL (WINAPI *LPFN_ISWOW64PROCESS2)(
 #include <nlohmann/json.hpp>
 #ifdef _WIN32
 #include <boost/dll/runtime_symbol_info.hpp>
+#include <boost/filesystem/path.hpp>
+#include <boost/system/error_code.hpp>
 #include <direct.h>
 #endif
 
@@ -3597,7 +3600,10 @@ bool GUI_App::on_init_inner()
                 bool skip_this_version = false;
                 if (!skip_version_str.empty()) {
                     BOOST_LOG_TRIVIAL(info) << "new version = " << version_info.version_str << ", skip version = " << skip_version_str;
-                    if (version_info.version_str <= skip_version_str) {
+                    // Orca: compared as releases; as strings, "2.6.0-dev-bambu.10" sorts before "2.6.0-dev-bambu.9".
+                    const std::optional<AppRelease> offered = AppRelease::parse_tag(version_info.version_str);
+                    const std::optional<AppRelease> skipped = AppRelease::parse_tag(skip_version_str);
+                    if (offered && skipped && !offered->is_newer_than(*skipped)) {
                         skip_this_version = true;
                     } else {
                         app_config->set("skip_version", "");
@@ -6558,19 +6564,6 @@ void GUI_App::check_new_version(bool show_tips, int by_user)
     }).perform();
 }
 
-//parse the string, if it doesn't contain a valid version string, return invalid version.
-Semver get_version(const std::string& str, const std::regex& regexp) {
-    std::smatch match;
-    if (std::regex_match(str, match, regexp)) {
-        std::string version_cleaned = match[0];
-        const boost::optional<Semver> version = Semver::parse(version_cleaned);
-        if (version.has_value()) {
-            return *version;
-        }
-    }
-    return Semver::invalid();
-}
-
 namespace
 {
 
@@ -6802,21 +6795,39 @@ void maybe_attach_updater_signature(Http& http, const std::string& canonical_que
 
 } // namespace
 
+// Orca: the asset of a release that updates this installation, as (part of its name, end of its name):
+// the setup or the portable zip on Windows, the DMG of this architecture on macOS. Empty where the
+// releases have none; the update then opens the release page.
+static std::pair<std::string, std::string> update_asset_pattern()
+{
+#if defined(_WIN32)
+    // The setup leaves its uninstaller next to the executable; a portable copy has none.
+    boost::system::error_code ec;
+    const bool installed = boost::filesystem::exists(boost::dll::program_location(ec).parent_path() / "Uninstall.exe", ec);
+    return { "_Windows_x64_", installed ? "_setup.exe" : "_portable.zip" };
+#elif defined(__APPLE__)
+    return { "_macOS_" + platform_architecture() + "_", ".dmg" };
+#else
+    return {};
+#endif
+}
+
 void GUI_App::check_new_version_sf(bool show_tips, int by_user)
 {
     AppConfig* app_config = wxGetApp().app_config;
     bool       check_stable_only = app_config->get_bool("check_stable_update_only");
     auto version_check_url = app_config->version_check_url();
 
-    UpdaterQuery query{
+    // Orca: the update check reads this build's GitHub releases. The query below is for upstream's
+    // update server (an installation id among others); GitHub gets none of it.
+    const bool github_releases = boost::algorithm::starts_with(version_check_url, "https://api.github.com/");
+    const std::string query_string = github_releases ? std::string() : build_updater_query(UpdaterQuery{
         detect_updater_iid(app_config),
         detect_updater_version(),
         platform_os_type(),
         platform_architecture(),
         detect_updater_os_info()
-    };
-
-    const std::string query_string = build_updater_query(query);
+    });
     if (!query_string.empty()) {
         const bool has_query = version_check_url.find('?') != std::string::npos;
         if (!has_query)
@@ -6824,6 +6835,16 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
         else if (!version_check_url.empty() && version_check_url.back() != '&' && version_check_url.back() != '?')
             version_check_url.push_back('&');
         version_check_url += query_string;
+    }
+
+    // The release this build is. A build that does not know it (a local build, a manual CI run) is
+    // offered only a newer application version.
+    std::optional<AppRelease> current_release = AppRelease::parse_tag(build_release_tag);
+    if (!current_release) {
+        current_release = AppRelease{};
+        if (const boost::optional<Semver> version = Semver::parse(SoftFever_VERSION))
+            current_release->version = *version;
+        current_release->build = AppRelease::unknown_build;
     }
 
     auto http = Http::get(version_check_url);
@@ -6837,7 +6858,7 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
           BOOST_LOG_TRIVIAL(error) << format("Error getting: `%1%`: HTTP %2%, %3%", "check_new_version_sf", http_status,
                                              error);
         })
-        .on_complete([this, by_user, check_stable_only](std::string body, unsigned http_status) {
+        .on_complete([this, by_user, check_stable_only, current = *current_release, asset = update_asset_pattern()](std::string body, unsigned http_status) {
           if (http_status != 200)
             return;
           try {
@@ -6852,49 +6873,43 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
             std::stringstream           json_stream(body);
             boost::property_tree::read_json(json_stream, root);
 
-            std::regex matcher("[0-9]+\\.[0-9]+(\\.[0-9]+)*(-[A-Za-z0-9]+)?(\\+[A-Za-z0-9]+)?");
-            Semver    current_version = get_version(SoftFever_VERSION, matcher);
-            Semver    best_pre(0, 0, 0);
-            Semver    best_release(0, 0, 0);
-            bool      best_pre_valid = false;
-            bool      best_release_valid = false;
-            std::string best_pre_url;
-            std::string best_release_url;
-            std::string best_release_content;
-            std::string best_pre_content;
+            struct Candidate
+            {
+                AppRelease  release;
+                std::string tag;
+                std::string url;
+                std::string content;
+            };
+            std::optional<Candidate> best_pre;
+            std::optional<Candidate> best_release;
 
             auto consider_release = [&](const boost::property_tree::ptree& node) {
+                if (node.get_optional<bool>("draft").get_value_or(false))
+                    return;
                 auto tag_opt = node.get_optional<std::string>("tag_name");
                 if (!tag_opt)
                     return;
-
-                std::string tag = *tag_opt;
-                if (!tag.empty() && tag.front() == 'v')
-                    tag.erase(0, 1);
-
-                Semver tag_version = get_version(tag, matcher);
-                if (!tag_version.valid())
+                const std::optional<AppRelease> release = AppRelease::parse_tag(*tag_opt);
+                if (!release)
                     return;
 
-                const bool is_prerelease = node.get_optional<bool>("prerelease").get_value_or(false);
-                const std::string html_url = node.get_optional<std::string>("html_url").get_value_or(std::string());
-                const std::string body_copy = node.get_optional<std::string>("body").get_value_or(std::string());
+                std::optional<Candidate>& best = node.get_optional<bool>("prerelease").get_value_or(false) ? best_pre : best_release;
+                if (best && !release->is_newer_than(best->release))
+                    return;
 
-                if (is_prerelease) {
-                    if (!best_pre_valid || best_pre < tag_version) {
-                        best_pre        = tag_version;
-                        best_pre_url    = html_url;
-                        best_pre_content = body_copy;
-                        best_pre_valid  = true;
-                    }
-                } else {
-                    if (!best_release_valid || best_release < tag_version) {
-                        best_release         = tag_version;
-                        best_release_url     = html_url;
-                        best_release_content = body_copy;
-                        best_release_valid   = true;
-                    }
-                }
+                std::vector<ReleaseAsset> assets;
+                if (const auto assets_node = node.get_child_optional("assets"))
+                    for (const auto& asset_node : *assets_node)
+                        assets.push_back({ asset_node.second.get<std::string>("name", ""),
+                                           asset_node.second.get<std::string>("browser_download_url", "") });
+                std::string url = asset.first.empty() ? std::string() : find_release_asset(assets, asset.first, asset.second);
+                if (url.empty())
+                    url = node.get<std::string>("html_url", "");
+
+                std::string tag = *tag_opt;
+                if (tag.front() == 'v' || tag.front() == 'V')
+                    tag.erase(0, 1);
+                best = Candidate{ *release, std::move(tag), std::move(url), node.get<std::string>("body", "") };
             };
 
             if (root.get_optional<std::string>("tag_name")) {
@@ -6904,42 +6919,24 @@ void GUI_App::check_new_version_sf(bool show_tips, int by_user)
                     consider_release(child.second);
             }
 
-            if (!best_release_valid && !best_pre_valid) {
+            // A pre-release is offered only when no newer full release exists and the user wants pre-releases.
+            const std::optional<Candidate>& chosen =
+                (check_stable_only || !best_pre || (best_release && !best_pre->release.is_newer_than(best_release->release)))
+                    ? best_release : best_pre;
+
+            if (!chosen || !chosen->release.is_newer_than(current)) {
                 if (by_user != 0)
                     this->no_new_version();
                 return;
             }
 
-            if (best_pre_valid && best_release_valid && best_pre < best_release) {
-                best_pre        = best_release;
-                best_pre_url    = best_release_url;
-                best_pre_content = best_release_content;
-                best_pre_valid  = true;
-            }
-
-            const bool        prefer_release = check_stable_only || !best_pre_valid;
-            const Semver&     chosen_version = prefer_release ? best_release : best_pre;
-            const bool        chosen_valid   = prefer_release ? best_release_valid : best_pre_valid;
-
-            if (!chosen_valid) {
-                if (by_user != 0)
-                    this->no_new_version();
-                return;
-            }
-
-            if (current_version.valid() && chosen_version <= current_version) {
-                if (by_user != 0)
-                    this->no_new_version();
-                return;
-            }
-
-            version_info.url           = prefer_release ? best_release_url : best_pre_url;
-            version_info.version_str   = prefer_release ? best_release.to_string_sf() : best_pre.to_string_sf();
-            version_info.description   = prefer_release ? best_release_content : best_pre_content;
+            version_info.url           = chosen->url;
+            version_info.version_str   = chosen->tag;
+            version_info.description   = chosen->content;
             version_info.force_upgrade = false;
 
             wxCommandEvent* evt = new wxCommandEvent(EVT_SLIC3R_VERSION_ONLINE);
-            evt->SetString((prefer_release ? best_release : best_pre).to_string());
+            evt->SetString(chosen->tag);
             GUI::wxGetApp().QueueEvent(evt);
           } catch (...) {}
         });

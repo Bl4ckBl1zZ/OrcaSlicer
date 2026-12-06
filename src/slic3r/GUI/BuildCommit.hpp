@@ -12,4 +12,8 @@ extern const char *const build_commit_hash;
 // wherever the build is shown to a person.
 extern const char *const build_commit_label;
 
+// Orca: the GitHub release this build was published as (v<version>[-bambu.<n>]),
+// empty for a local build or a manual CI run. See GitCommitHash.cmake.
+extern const char *const build_release_tag;
+
 }} // namespace Slic3r::GUI
