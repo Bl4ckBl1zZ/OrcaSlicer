@@ -55,6 +55,8 @@ __pycache__/
 /.test/
 docs/superpowers/
 ctest_results.xml
+.superpowers/
+docs/sf-plan/
 
 # Linux runtime (Bambu plug-in through WSL2): outputs of the Linux-side build
 tools/slicer_linux_runtime_host/runtime/
