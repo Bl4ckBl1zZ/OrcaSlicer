@@ -235,6 +235,10 @@ const std::map<std::string, ParameterClass>& classes_by_path()
         {"widget_list.target", source({"window_list"})},
         {"window_set.target", source({"window_list"})},
         {"window_screenshot.target", source({"window_list", "widget_list"})},
+        // view_render's own camera, and the overhang angle it shades.
+        {"view_render.camera.elevation", kFree},
+        {"view_render.camera.azimuth", kFree},
+        {"view_render.overhang_deg", kFree},
         {"dialog_auto_answer.rules[].button", kDescribed},
         {"dialog_answer.dialog", source({"app_state"})},
         // A sliced plate's layers, by height too.

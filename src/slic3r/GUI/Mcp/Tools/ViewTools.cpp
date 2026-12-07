@@ -1351,6 +1351,8 @@ void register_view_tools(CommandCatalog& catalog)
         def.allowed_during_operation = true;
         catalog.add(def);
     }
+
+    register_view_render_tools(catalog);
 }
 
 }}} // namespace Slic3r::GUI::Mcp
