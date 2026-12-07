@@ -398,8 +398,7 @@ void register_printer_tools(CommandCatalog& catalog)
     // It asks the host over the network.
     test_host.open_world = true;
     test_host.examples   = json::parse(R"json([
-        {"title": "Check the print host after setting its address", "calls": [
-            {"tool": "settings_set", "args": {"type": "printer", "values": {"host_type": "octoprint", "print_host": "192.168.1.20"}}},
+        {"title": "Check the print host the user set in the printer's connection dialog", "calls": [
             {"tool": "printer_test_host", "args": {}}]}])json");
     catalog.add(reaching({"test_print_host"}, std::move(test_host)));
 

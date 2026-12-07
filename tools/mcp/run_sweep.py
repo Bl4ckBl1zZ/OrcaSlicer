@@ -191,7 +191,10 @@ def test_env(e, ctx, base):
     """The environment the test runs with. A test that runs in the job's app finds it through the job's session file;
     any other has a session file of its own in its folder, so that an app it launches never takes the job's."""
     session = ctx.session if e["launch"] in APP_KINDS else os.path.join(ctx.run_dir, "session.json")
-    return {**base, "ORCA_MCP_SESSION": session, "TMPDIR": ctx.tmp, "TMP": ctx.tmp, "TEMP": ctx.tmp, **e["env"]}
+    # The folders agents may read and write (docs/HLSD/mcp-server.md, "Safety gates"): the sweep's and the checkout's.
+    roots = ";".join((os.path.dirname(ctx.run_dir), os.path.dirname(os.path.dirname(MCP_DIR))))
+    return {**base, "ORCA_MCP_SESSION": session, "TMPDIR": ctx.tmp, "TMP": ctx.tmp, "TEMP": ctx.tmp,
+            "ORCA_MCP_ROOTS": roots, **e["env"]}
 
 
 def launch_env(ctx, env):

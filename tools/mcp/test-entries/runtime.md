@@ -359,3 +359,40 @@ Each starter's call runs on a thread of its own. The checks start once `object_t
 - Timing: Preferences must open within the reply budget for "Preferences blocks its call", as the docstring says; on a slower open the call replies `running`, and the check fails spuriously. The slow job's reply waits the whole budget, whatever it is, since the job cannot end before the go file.
 
 **Strength:** Strong — every export is compared with an exact list of steps, and the reference fields are checked by value.
+
+## `test_safety_gates`
+`test_safety_gates.py` · Python
+
+**Tests:** The gates on agents' calls (docs/HLSD/mcp-server.md, "Safety gates") through the commands that write
+settings and name files, the folders `app_state` reports, and `undo`/`redo {steps}` with the history names
+`app_state` gives.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer 0.4 nozzle. The runner starts the app with
+`ORCA_MCP_ROOTS` naming the sweep's folder and the checkout, and `mcp_read_roots`/`mcp_write_roots` unset.
+
+**Leaves:** A new project; no setting changed (every write here is refused or undone).
+
+**Decides by:** Exits 1 when any check prints FAIL. Each refusal is followed by a read showing the value before.
+- `app_state.path_roots`: `read` holds the sweep's folder, the checkout and the automation output folder; `write`
+  holds the sweep's folder and the output folder, all with links followed.
+- `settings_set {type: printer, values: {print_host: "127.0.0.1:9"}}`: `forbidden_key`, `kind: network`, `keys:
+  ["print_host"]`. `{type: process, values: {post_process: "x"}}`: kind `script`. `{type: printer, values:
+  {machine_start_gcode: "; x"}}`: kind `gcode`. `{type: process, values: {wall_loops: 3, post_process: "x"}}`:
+  refused, and `wall_loops` reads its value before (nothing written).
+- `plate_set_settings {values: {spiral_mode: true}}` and `settings_set {type: process, values: {wall_loops: 3}}`
+  pass: the gates refuse only their kinds.
+- `project_save {path: <system temp>/x.3mf}` with the system's temp folder outside the roots: refused with the words
+  "outside the folders AI agents may write"; `project_open` of a file there: "outside the folders AI agents may read".
+- `project_save {path: <data folder>/x.3mf}`: refused, "inside OrcaSlicer's own folders".
+- History: three `object_add_shape` calls; `app_state.undo` lists three entries, nearest first. `undo {steps: 2}`:
+  `undone` holds the first two names `app_state.undo` gave; `object_list` has one object; `app_state.redo` lists two.
+  `redo {steps: 5}`: `redone` lists two names, `note` says "Only 2 of 5"; `object_list` has three objects.
+- A `script_run` that calls `settings_set` with `print_host` under unrestricted scripts: the same `forbidden_key`.
+
+**Not checked:**
+- A person's pick from the Speed Dial passing the gates: no test makes a person's call.
+- `mcp_read_roots` and `mcp_write_roots` set in the conf: the same lists as the variable; a test cannot edit the conf
+  of a running app.
+- Hard links and symbolic links refused for writing: the unit tests' (`tests/automation/test_mcp_paths.cpp`).
+
+**Strength:** Strong — every refusal is checked by code, kind and keys, and the state read back after it.

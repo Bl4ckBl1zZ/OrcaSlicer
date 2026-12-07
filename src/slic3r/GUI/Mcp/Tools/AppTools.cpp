@@ -623,18 +623,20 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
                     const json next = history_names(ui_plater(), !redo, 1);
                     return next.empty() ? json() : next.front();
                 });
+                ToolResult step;
                 try {
-                    last = automated(one, ctx);
+                    step = automated(one, ctx);
                 } catch (const ToolFailure&) {
                     if (i == 0)
                         throw;
                     break;
                 }
-                if (last.is_error) {
+                if (step.is_error) {
                     if (i == 0)
-                        return last;
+                        return step;
                     break;
                 }
+                last = std::move(step);
                 names.push_back(name);
             }
             if (last.data.is_object() && last.data.value("history", std::string()) == "project")

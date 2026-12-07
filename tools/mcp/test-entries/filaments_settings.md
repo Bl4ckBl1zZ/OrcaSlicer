@@ -712,3 +712,70 @@ layer of `layers()` 0.2 mm high to 0.001 mm, and the layers at z 3.0 and 15.0 mm
 **Strength:** Strong — it compares every target's settings whole after each step, asserts each value's effective value,
 source and note exactly, checks the lists whole and paged against each other and known values, and shows the targets'
 walls, infill and layer heights in the print against a control slice.
+
+## `test_filament_options`
+`test_filament_options.py` · Python
+
+**Tests:** The options agents' calls add to the filament commands: `filament_list {used_by}`, `filament_add
+{preset, colour}` and `filament_set_flushing {auto}`, and that the commands without them reply as before.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer 0.4 nozzle with two slots, `Klipper | Std | PLA,
+PLA`, slot colours `#26A69A`, `#00C1AE`. Two cubes added with `object_add_shape {shape: cube, size: 20}`; cube 2's
+`extruder` set to 2 with `settings_set {target: {object: 1}}`, cube 1 given a height range 5–10 mm set to filament 2.
+
+**Leaves:** A new project with `Klipper | Std | PLA`, one slot: the last step's `start()`.
+
+**Decides by:** Exits 1 when any check prints FAIL.
+- Without `used_by`: `filament_list`'s slot rows have no `used_by` key.
+- `used_by`: slot 1's `used_by` is `{objects: [{object: 0}], parts: [], layer_ranges: [], paint: []}` and slot 2's
+  `{objects: [{object: 1}], parts: [], layer_ranges: [{object: 0, z_min: 5, z_max: 10}], paint: []}`, ids left out of
+  the comparison. Then cube 1's part set to filament 2 (`settings_set {target: {object: 0, part: 0}}`): slot 1's
+  `objects` is empty and slot 2's `parts` is `[{object: 0, part: 0}]`.
+- `filament_add {preset: "Generic PETG @System", colour: "#FF0000"}`: the reply's `filament_slot` is 3, `preset`
+  "Generic PETG @System", `colour` "#FF0000"; `filament_list` lists three slots, slot 3 with that preset and colour,
+  slots 1 and 2 as before.
+- `filament_add {preset: "MCP No Such"}`: refused with the code `preset_select` gives an unknown name; `filament_list`
+  lists four slots, the fourth with the colour `SLOT_COLOURS[3]` and the preset a plain add gives, as the description
+  says (the slot stays).
+- `filament_set_flushing {auto: true}`: the reply's `flush_volumes_matrix` equals `filament_list`'s matrix, which
+  differs from the one before it in the entries between slot 3 (red PETG) and the others.
+- `filament_set_flushing {auto: true, flush_multiplier: 0.5}`: `filament_list` reads multiplier 0.5 and the matrix
+  of the step before.
+- `filament_set_flushing {}`: refused with the words "Give flush_multiplier".
+
+**Not checked:**
+- The matrix's values: the colour model computes them (`test_filaments` reads how colours move them); only that they
+  change with the colours and stay put without a change.
+- `paint` in `used_by`: painting needs the gizmo, which `test_gizmos` drives; its list comes from the part's own
+  painting record, read the same way.
+- A person's Add Filament: the original command, unchanged, which `test_filaments` runs.
+
+**Strength:** Partial — the lists and slots are checked exactly; the auto-calculated matrix only by change.
+
+## `test_settings_list_filters`
+`test_settings_list_filters.py` · Python
+
+**Tests:** `settings_list`'s `contains`, `mode` and `scope`, alone and together, and that a call without them lists
+what it listed before.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer 0.4 nozzle, `Klipper | Std | PLA`. Nothing is changed.
+
+**Leaves:** What it found: it only reads.
+
+**Decides by:** Exits 1 when any check prints FAIL. `all` is `settings_list {type: process}`'s keys.
+- `contains: "seam"`: every key holds "seam" or its label does, in any case; the list holds `seam_position` and
+  `seam_gap`; `contains: "SEAM"` lists the same keys.
+- `mode: "simple"`: a subset of `mode: "advanced"`, itself a subset of `mode: "expert"`, itself a subset of `all`
+  (Developer mode's settings are none of the three); simple lists fewer than advanced.
+- `type: process, scope: "plate"`: exactly `print_sequence`, `spiral_mode`, `first_layer_print_sequence` and
+  `other_layers_print_sequence`, the keys of `all` that `plate_set_settings` takes.
+- `type: process, scope: "object"`: holds `wall_loops`, a subset of `all`; `type: region, scope: "height_range"`
+  holds `layer_height`.
+- Together, `contains: "wall", mode: "simple", scope: "object"`: the intersection of the three alone.
+- Unknown `mode: "x"`: refused by the schema.
+
+**Not checked:**
+- Labels in other languages: the app runs in English; `contains` matches the label the app shows.
+- Paging with the filters: `limit` and `offset` apply after them, as without them.
+
+**Strength:** Strong — every list is compared by exact keys or as a subset of another.

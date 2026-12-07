@@ -102,10 +102,10 @@ schema's conditional parts as sentences, and says whether other arguments are ac
 
 | Command | What it does | Variants and main arguments |
 |---|---|---|
-| `app_state` | A snapshot of the app, its view, the project and the selection, and what is going on: open dialogs read as shown, notifications, uploads, the open gizmo, running jobs and a recording; the call to make first |  |
+| `app_state` | A snapshot of the app, its view, the project and the selection, and what is going on: open dialogs read as shown, notifications, uploads, the open gizmo, running jobs and a recording, the undo and redo entries, and the folders agents may read and write; the call to make first |  |
 | `app_wait` | Wait until the app is ready or idle, a dialog opens or closes, or a job ends | `for`: ready, idle, dialog, no_dialog, job; `job`, `timeout_s` (at most 50) |
 | `app_log` | The last lines of the app's log (50 by default), in whole entries, from a level up | `lines`, `level` |
-| `undo`, `redo` | Take back the last change of a history, or put it back, as Edit > Undo and Redo do | `history`: project, design |
+| `undo`, `redo` | Take back the last change of a history, or put it back, as Edit > Undo and Redo do | `history`: project, design; `steps` |
 | `app_open_web_page` | Open one of the app's web pages in the default browser | `page`: wiki, youtube, plugin_hub |
 | `app_check_for_updates` | Check for a newer OrcaSlicer |  |
 | `app_show_config_folder` | Open the configuration folder in the file manager |  |
@@ -118,11 +118,11 @@ schema's conditional parts as sentences, and says whether other arguments are ac
 
 | Command | What it does | Variants and main arguments |
 |---|---|---|
-| `project_open` | Open a project (.3mf), or a G-code file to show its toolpaths, in place of the current project | `path`; `discard_changes` |
+| `project_open` | Open a project (.3mf), or a G-code file to show its toolpaths, in place of the current project | `path`; `discard_changes`, `trust_embedded_gcode` |
 | `project_import` | Add the models of files, or of a ZIP archive's entries, to the project, in one undo step | `paths`; `archive`, `entries` |
 | `project_new` | Start a new, empty project | `discard_changes`; `preset_changes`: keep, discard |
 | `project_save` | Save the project to its file, or as a .3mf at a path, which becomes its file | `path`, `overwrite`; `save_as` |
-| `project_export` | Write a plate's G-code, a sliced 3MF, a 3MF, the objects as STL or Draco, or the shown toolpaths as OBJ | `format`: gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj; `path`, `overwrite`; `plates`; `per_object`, `objects` |
+| `project_export` | Write a plate's G-code, a sliced 3MF, a 3MF, the objects as STL, Draco or OBJ, or the shown toolpaths as OBJ | `format`: gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj, obj; `path`, `overwrite`; `plates`; `per_object`, `objects`; `header` |
 | `project_get_settings` | The project's own settings for its plates: the plate type, prime tower positions and filament grouping (read only: every plate carries its own, which `plate_set_settings` sets, so a project-wide one would change no slice) | `keys`, `include_meta` |
 | `project_set_settings` | Change those settings as their controls write them | `values` |
 
@@ -217,7 +217,8 @@ a code above the top layer.
 | `preset_select` | Select a preset, as its selector does; a filament for a slot | `type`, `name`; `filament_slot`; `preset_changes`: transfer, discard |
 | `preset_save` | Save the preset being edited, with its unsaved changes, under a name, as the tab's Save does | `type`, `name`; `filament_slot`, `overwrite`, `inside_project`, `detach` |
 | `preset_delete` | Delete a user preset or one inside the project, its file and its cloud copy | `type`, `name`; `delete_attached` |
-| `settings_list` | Every setting of a type: the edited preset's, a saved one's or a slot's; or those an object, a part or a height range takes | `type`: process, printer, filament, object, region; `preset`, `filament_slot`, `where` |
+| `preset_rename` | Rename a user preset or one inside the project: saved under the new name, the old one deleted, the selection kept | `type`, `name`, `new_name` |
+| `settings_list` | Every setting of a type: the edited preset's, a saved one's or a slot's; or those an object, a part or a height range takes | `type`: process, printer, filament, object, region; `preset`, `filament_slot`, `where`; `contains`, `mode`, `scope` |
 | `settings_list_pages` | The pages of a type's settings tab and the groups on each, with how many settings each holds: the places `settings_list` takes as `where` | `type`: process, printer, filament, object, region |
 | `settings_get` | The settings named, with what each does; or what an object, a part or a height range overrides, and where each value comes from | `keys`, `compare`; `type`; `target`: global, object, part, height_range |
 | `settings_set` | Change settings as typing them into their tab does: a preset's, or the overrides an object, a part or a height range carries | `values`; `type`, `target`; `reset_all`, `reset_to`: saved, parent |
@@ -254,13 +255,13 @@ suits it, so the switch lands on one of them.
 
 | Command | What it does | Variants and main arguments |
 |---|---|---|
-| `filament_list` | The filament list as the sidebar shows it: each slot's colour and preset, or a mixed filament's filaments, ratios, gradient and whether it is broken; the flushing volumes, multiplier and purge mode |  |
-| `filament_add` | Add a filament slot, as the + button above the filament list does |  |
+| `filament_list` | The filament list as the sidebar shows it: each slot's colour and preset, or a mixed filament's filaments, ratios, gradient and whether it is broken; the flushing volumes, multiplier and purge mode | `used_by` |
+| `filament_add` | Add a filament slot, as the + button above the filament list does | `preset`, `colour` |
 | `filament_delete` | Delete a slot, or merge it into another, as its Delete and Merge with items do | `filament_slot`, `merge_into`, `break_mix`, `confirm_shift` |
 | `filament_add_mixed` | Add a mixed filament, which prints physical slots in turn, layer by layer, in given ratios | `components`, `ratios` |
 | `filament_edit_mixed` | Change a mixed filament's filaments and ratios, as the Edit Mixed Filament dialog's OK does | `filament_slot`, `components`, `ratios` |
 | `filament_set_colour` | Set a physical slot's colour, as its colour button does | `filament_slot`, `colour` |
-| `filament_set_flushing` | Change the flushing volumes, multiplier and purge mode, as their dialogs' OK does | `flush_multiplier`, `flush_volumes_matrix`, `prime_volume_mode` |
+| `filament_set_flushing` | Change the flushing volumes, multiplier and purge mode, as their dialogs' OK does | `flush_multiplier`, `flush_volumes_matrix`, `prime_volume_mode`; `auto` |
 | `filament_sync_ams` | Synchronize the filament list from the connected printer's AMS | `mode`: map, overwrite |
 | `filament_install` | Install system filaments, as the System Filaments dialog's Confirm does | `names`; or `vendor` and `filament_type` |
 | `filament_uninstall` | Uninstall system filaments | `names` |
@@ -482,7 +483,7 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
 | `undo`, `redo` | `history` | project, design; left out, the Design tab's while it is shown, else the project's |
 | `app_wait` | `for` | ready, idle, dialog, no_dialog, job |
 | `app_open_web_page` | `page` | wiki, youtube, plugin_hub |
-| `project_export` | `format` | gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj; left out, the path's extension says which |
+| `project_export` | `format` | gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj, obj; left out, the path's extension says which |
 | `object_add_primitive`, `part_add` | `shape` | cube, cylinder, sphere, cone, disc, torus |
 | `object_add_handy_model` | `model` | orca_cube, orcasliced_combo, orca_badge, orca_tolerance_test, 3dbenchy, cali_cat, autodesk_fdm_test, voron_cube, stanford_bunny, orca_string_hell |
 | `object_set_instances` | `delta` | 1, -1; or `count` |
@@ -494,7 +495,7 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
 | `part_add`, `part_change_type` | `type` | part, negative, modifier, support_blocker, support_enforcer, precise_seam |
 | `part_change_type` | `subtype` | center, left, right, enforced, blocked, neutral, beside `type` precise_seam or alone |
 | `calibration_generate_test` | `test` | temperature, max_volumetric, pressure_advance, flow_ratio, retraction, vfa, cornering, input_shaping_freq, input_shaping_damp |
-| `preset_list`, `preset_select`, `preset_save`, `preset_delete` | `type` | printer, process, filament |
+| `preset_list`, `preset_select`, `preset_save`, `preset_delete`, `preset_rename` | `type` | printer, process, filament |
 | `settings_list`, `settings_list_pages` | `type` | process, printer, filament, object, region |
 | `settings_get`, `settings_set` | `type`; `target` | printer, process, filament; global, object, part, height_range |
 | `settings_set_mode` | `mode` | simple, advanced, expert |

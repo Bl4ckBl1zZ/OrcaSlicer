@@ -7,6 +7,7 @@ add_executable(${_TEST_NAME}_tests
     ${_TEST_NAME}_tests.cpp
     automation_test_utils.hpp
     test_command_catalog.cpp
+    test_mcp_config_guard.cpp
     test_mcp_core.cpp
     test_mcp_http.cpp
     test_mcp_paths.cpp

@@ -440,3 +440,65 @@ refusal with other words fails at once.
 
 **Strength:** Strong — every export and save is read back from its file, and every refusal by its code or words with
 the state written out after it.
+
+## `test_export_obj_header`
+`test_export_obj_header.py` · Python
+
+**Tests:** `project_export`'s `format: "obj"` (the objects' meshes as placed, as one OBJ) and `header` on a G-code
+export, and the refusals that pair them with other arguments.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer 0.4 nozzle, `Klipper | Std | PLA`. Two cubes, 20 mm
+and 10 mm (`object_add_shape`), arranged on plate 1. `W` is the test's own folder, inside the sweep's folders, which
+the run lets agents write (`ORCA_MCP_ROOTS`).
+
+**Leaves:** The files in `W`, which go with the test's folder; the project unsaved.
+
+**Decides by:** Exits 1 when any check prints FAIL. OBJ files are read with `obj_facts()` (checks.py).
+- `{format: obj, path: W/all.obj}`: the reply's `objects` lists both; the file has 16 vertices and 24 triangles, and
+  its bounding box is the two cubes' union as `object_list` gives their positions, to 0.001 mm.
+- `{format: obj, path: W/one.obj, objects: [1]}`: 8 vertices, 12 triangles, the 10 mm cube's box.
+- `{format: obj, path: W/x.obj, plates: [1]}`: refused, words "plates goes with the other formats"; no file.
+- `{format: stl, path: W/x.stl, header: true}`: refused, words "header goes with format gcode"; no file.
+- `plate_slice`, then `{format: gcode, path: W/p.gcode, header: true}`: `header` holds a key containing "estimated
+  printing time" and one containing "filament used"; `summary` equals `plate_slice_stats`'s summary of plate 1 in
+  its time and filament fields.
+- `{format: gcode, path: W/q.gcode}`: the reply has neither `header` nor `summary`, as before the option.
+- `{format: obj, path: W/all.obj}` again: refused, file exists; with `overwrite: true` written again.
+
+**Not checked:**
+- A `.obj` path without `format`: `toolpaths_obj`, as before; `test_slice_preview` reads it.
+- The header of a Bambu Lab printer's G-code: the same comment reader, its keys differ.
+
+**Strength:** Strong — every file is read back by count and box, every refusal by its words with no file left.
+
+## `test_project_open_guard`
+`test_project_open_guard.py` · Python
+
+**Tests:** What `project_open` does with a project whose G-code or scripts differ from the user's presets, opened by
+an agent (docs/HLSD/mcp-server.md, "Safety gates"): refused `untrusted_gcode` and closed, opened with
+`trust_embedded_gcode` while G-code edits are allowed, scripts and print host put back (`reset`), objects' guarded
+settings removed (`stripped`).
+
+**Starts from:** `start(client)` on the Generic Klipper Printer 0.4 nozzle. The fixtures are written by the test with
+the Python `zipfile` module from a 3MF `project_save` writes of one cube, in `W`: `gcode.3mf` with the process
+`machine_start_gcode` changed to `; MCP START`, `script.3mf` with `post_process` set to `/bin/true` and `print_host`
+to `127.0.0.1:9`.
+
+**Leaves:** `mcp_allow_gcode_edit` off (the baseline's) and a new project: the last step's `start()`.
+
+**Decides by:** Exits 1 when any check prints FAIL.
+- `gcode.3mf`: refused `untrusted_gcode`, `settings` naming `machine_start_gcode` for the printer, and
+  `gcode_edit_allowed: false`; `object_list` is empty and `project_changes` lists none.
+- `gcode.3mf` with `trust_embedded_gcode: true`: refused `forbidden_key`, kind `gcode`; nothing opened.
+- `script.3mf`: opened; the reply's `reset` names `post_process` and `print_host`; `settings_get {type: process,
+  keys: [post_process]}` reads the user's value (empty), `settings_get {type: printer, keys: [print_host]}` the
+  user's.
+- `settings_set {type: process, values: {post_process: "x"}}`: refused `forbidden_key`, kind `script`; reading it
+  back gives the value before.
+
+**Not checked:**
+- An open with G-code edits allowed: only a person turns `mcp_allow_gcode_edit` on, in a dialog automation cannot
+  reach; a unit test covers `agent_may_write()` with it on (`tests/automation/test_mcp_config_guard.cpp`).
+- A person's File > Open of the same files: the app's own question, unchanged.
+
+**Strength:** Partial — refusals and resets are read back exactly; the trusted open is left to the unit test.

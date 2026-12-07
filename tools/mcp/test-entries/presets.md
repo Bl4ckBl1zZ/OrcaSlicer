@@ -696,3 +696,48 @@ unsaved edit through the G-code. Every calibration test's parameters, project, o
 compared exactly, and three towers by the values their G-code steps through; the process and printer keys beyond each
 calibration row's list, and the G-code of the other calibration tests, are left out. The lists other tests add to are
 read for its own presets alone.
+
+## `test_preset_rename`
+`test_preset_rename.py` · Python
+
+**Tests:** `preset_rename` on each type: a user process and printer preset renamed, selected and not, the selection
+kept; a user filament in slot 1 renamed with the slot following it; and the refusals that leave every preset as it
+was: a system preset, a missing one, a name taken, unsaved changes, and a filament in
+no slot.
+
+**Starts from:** `start(client)` on the Generic Klipper Printer 0.4 nozzle (`Klipper | Std | PLA`). Then, once,
+`preset_delete` of each preset this test saves or renames to that is listed, which a failed run left: the processes
+"MCP Rename A", "MCP Rename B", the filaments "MCP Rename PLA", "MCP Renamed PLA", the printers
+"MCP Rename Printer", "MCP Renamed Printer" (each selected first), then `start(client)` again.
+
+**Leaves:** No preset of its own: the last scenario deletes every preset it saved or renamed. A new project with
+`Klipper | Std | PLA`.
+
+**Decides by:** Exits 1 when any check prints FAIL. Each rename is read back through `preset_list` of its type (the
+names, `selected`) and `filament_list` (slot 1's preset), never through the reply alone.
+- Process, not selected: `preset_save {type: process, name: "MCP Rename A"}`, `preset_select` Std, then rename A to
+  B. Reply `{renamed: {from: "MCP Rename A", to: "MCP Rename B"}, type: process, selected: "0.20mm Standard
+  @MyKlipper"}`. `preset_list {type: process}` lists "MCP Rename B" and not A; Std selected.
+- Process, selected: select B, `settings_set {type: process, values: {wall_loops: 3}}`, `preset_save`, rename B to
+  A. A is selected and `settings_get {type: process, keys: [wall_loops]}` reads 3; `project_changes` lists none.
+- Filament in a slot: `preset_save {type: filament, name: "MCP Rename PLA", filament_slot: 1}`, rename to "MCP
+  Renamed PLA". `filament_list` slot 1 holds "MCP Renamed PLA"; `preset_list {type: filament}` lacks the old name.
+- Printer: `preset_save {type: printer, name: "MCP Rename Printer"}`, rename to "MCP Renamed Printer": selected,
+  process Std and filament as before.
+- Refusals, each followed by the three `preset_list` reads and `filament_list`, unchanged: renaming Std
+  (`not_user_preset`); "MCP Nothing" (`no_such_preset`); A to B, a process saved as "MCP Rename B" first
+  (`name_taken`); A to A (the words "new_name is the preset's name"); "MCP Renamed PLA" after `preset_select` puts
+  Generic PLA back in slot 1 (`not_in_slot`); A selected with `wall_loops` changed and unsaved (`unsaved_changes`),
+  the change then discarded with `settings_set {reset_all: true}`.
+- Clean up: `preset_delete` of the presets above; each `preset_list` lacks them.
+
+**Not checked:**
+- The cloud copy of a renamed preset: no test signs in. The new file's name on disk: `preset_save`'s, which
+  `test_presets` reads.
+- A project-embedded preset renamed: it goes through the same `preset_save` and `preset_delete`.
+- `preset_inherited`: a user preset saved from another inherits the system preset under both, so no tool makes a
+  preset that inherits a user one; a preset file imported with such an `inherits` could, and the unit of the check is
+  four lines.
+- A step failing midway (`details.step`): no call can make `preset_save` fail after the pre-checks pass.
+
+**Strength:** Strong — every rename and refusal is read back through the preset and filament lists by exact name.

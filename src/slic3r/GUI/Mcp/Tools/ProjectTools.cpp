@@ -30,13 +30,18 @@
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 
+#include "libslic3r/Format/OBJ.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCode/GCodeStatistics.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 
 #include <wx/defs.h>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
+#include <boost/nowide/fstream.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -44,6 +49,8 @@
 #include <exception>
 #include <functional>
 #include <initializer_list>
+#include <ios>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <string>
@@ -172,6 +179,57 @@ ToolResult await_gcode_export(ToolContext& ctx, const Ops::ExportTicket& ticket)
 }
 
 namespace {
+
+// The statistics comments of a G-code file, project_export's `header`: the "; key = value" and "; key: value" lines of
+// its first 400 lines and its last 96 KB whose key names a time, a filament amount or cost, the layers or the height,
+// and those of its HEADER_BLOCK. Each key once, as it first appears.
+json gcode_header(const fs::path& path)
+{
+    json                     comments = json::object();
+    boost::nowide::ifstream  in(path.string(), std::ios::binary);
+    if (!in)
+        return comments;
+    std::vector<std::string> lines;
+    std::string              line;
+    for (int i = 0; i < 400 && std::getline(in, line); ++i)
+        lines.push_back(line);
+    in.clear();
+    in.seekg(0, std::ios::end);
+    const std::streamoff end  = in.tellg();
+    const std::streamoff tail = std::min<std::streamoff>(end, 96 * 1024);
+    in.seekg(end - tail);
+    // The first line read from the middle of the file is a part of one.
+    bool partial = tail < end;
+    while (std::getline(in, line)) {
+        if (!partial)
+            lines.push_back(line);
+        partial = false;
+    }
+    static const char* const kept[] = {"estimated printing time", "total estimated time", "model printing time", "filament used",
+                                       "total filament", "filament cost", "total cost", "total layer", "max_z_height",
+                                       "first layer printing time", "total filament change", "printing_time"};
+    for (std::string l : lines) {
+        if (!l.empty() && l.back() == '\r')
+            l.pop_back();
+        if (l.rfind("; ", 0) != 0)
+            continue;
+        const std::string body  = l.substr(2);
+        const std::size_t eq    = body.find(" = ");
+        const std::size_t colon = body.find(": ");
+        if (eq == std::string::npos && colon == std::string::npos)
+            continue;
+        const bool        equals = eq != std::string::npos && (colon == std::string::npos || eq < colon);
+        const std::string key    = body.substr(0, equals ? eq : colon);
+        const std::string value  = body.substr((equals ? eq : colon) + (equals ? 3 : 2));
+        if (key.size() > 80 || value.size() > 400 || comments.contains(key))
+            continue;
+        const bool wanted = key.rfind("HEADER", 0) == 0 ||
+                            std::any_of(std::begin(kept), std::end(kept), [&key](const char* k) { return key.find(k) != std::string::npos; });
+        if (wanted)
+            comments[key] = value;
+    }
+    return comments;
+}
 
 // project_export's format for a path given without one, from its extension.
 std::string format_of(const std::string& path)
@@ -449,27 +507,39 @@ void register_project_tools(CommandCatalog& catalog)
         "first: a plate that is not sliced is written without G-code). 3mf: the model without slicing data. stl and drc "
         "(Draco): the objects as one file, or with `per_object` each in a file of its own, named after it, into the folder "
         "path names; every object of every plate, or those objects names. `toolpaths_obj`: the toolpaths the Preview shows, "
-        "as an OBJ, refused while it shows none (slice the plate and show the Preview first). Without format, the path's "
+        "as an OBJ, refused while it shows none (slice the plate and show the Preview first). obj: the objects' meshes as "
+        "placed, every instance, as one OBJ, as stl writes them (named by format only: a .obj path alone is "
+        "`toolpaths_obj`). Without format, the path's "
         "extension (.gcode, .gcode.3mf, .3mf, .stl, .drc, .obj) says which. Called with exactly the arguments of one of the "
         "File > Export menu items (format alone, `sliced_3mf` with plates \"all\", stl or drc with `per_object`), it asks for the file "
         "or folder in the dialog that item opens (`blocked_by_dialog`). A file per object of a project with no objects, and the "
         "toolpaths while the Preview shows none, are refused in either form. Reply: path and bytes; for gcode, path and "
         "export (ok, or superseded with a note when the project changed while it was written); for `per_object`, path and "
-        "files (each file written); for stl and drc, objects (those written).",
-        with_targets(object_schema({{"format", enum_prop({"gcode", "sliced_3mf", "3mf", "stl", "drc", "toolpaths_obj"},
+        "files (each file written); for stl, drc and obj, objects (those written). gcode with `header` adds header (the "
+        "file's statistics comments: times, filament, cost, layers) and summary (the plate's statistics, as `plate_slice` "
+        "reports them).",
+        with_targets(object_schema({{"format", enum_prop({"gcode", "sliced_3mf", "3mf", "stl", "drc", "toolpaths_obj", "obj"},
                                                          "What to write; default from the path's extension.")},
                                     {"path", prop("string", "Absolute output path: the file, or with `per_object` an existing folder.")},
                                     {"plates", {{"type", {"string", "integer"}},
                                                 {"description", "\"current\" (default), a plate index, which is selected first and is "
                                                                 "the plate gcode and `sliced_3mf` write, or \"all\" (`sliced_3mf` only)."}}},
                                     {"per_object", prop("boolean", "stl and drc: a file per object, into a folder. Default false.")},
-                                    {"overwrite", prop("boolean", "Replace an existing file.")}},
+                                    {"overwrite", prop("boolean", "Replace an existing file.")},
+                                    {"header", prop("boolean", "gcode: add the file's statistics comments and the plate's "
+                                                               "statistics to the reply.")}},
                                    {"path"}),
                      kObjects, false),
         [](const json& args, ToolContext& ctx) {
             const std::string format     = args.contains("format") ? arg_string(args, "format") : format_of(arg_string(args, "path"));
             const bool        per_object = arg_bool(args, "per_object", false);
             const bool        meshes     = format == "stl" || format == "drc";
+            const bool        obj        = format == "obj";
+            const bool        header     = arg_bool(args, "header", false);
+            if (header && format != "gcode")
+                throw ToolFailure("header goes with format gcode");
+            if (obj && args.contains("plates"))
+                throw ToolFailure("obj writes the objects of every plate: plates goes with the other formats");
             if (per_object && !meshes)
                 throw ToolFailure("per_object goes with format stl or drc");
             if (per_object && (args.contains("plates") || args.contains("overwrite")))
@@ -503,7 +573,9 @@ void register_project_tools(CommandCatalog& catalog)
                 for (const json& entry : args.value("objects", json::array()))
                     if (entry.is_number_integer())
                         indices.push_back(entry.get<int>());
-                if (const std::optional<Ops::Refusal> refusal = Ops::export_objects_refusal(format, indices, per_object, plater.model()))
+                // An OBJ of meshes takes objects as an STL does.
+                const std::string checked = obj ? std::string("stl") : format;
+                if (const std::optional<Ops::Refusal> refusal = Ops::export_objects_refusal(checked, indices, per_object, plater.model()))
                     throw refused(*refusal);
                 // The objects named, by index or id; none named: every object.
                 Targets named;
@@ -514,8 +586,26 @@ void register_project_tools(CommandCatalog& catalog)
                     named = found.value();
                 }
                 if (const std::optional<Ops::Refusal> refusal =
-                        Ops::export_objects_refusal(format, named.objects, per_object, plater.model()))
+                        Ops::export_objects_refusal(checked, named.objects, per_object, plater.model()))
                     throw refused(*refusal);
+                if (obj) {
+                    // The meshes as File > Export > Export STL merges them, written as an OBJ.
+                    if (plater.model().objects.empty())
+                        throw ToolFailure("The project has no objects to export", json{{"code", "no_objects"}});
+                    Targets exported = named;
+                    if (exported.objects.empty())
+                        for (int o = 0; o < int(plater.model().objects.size()); ++o)
+                            exported.objects.push_back(o);
+                    TriangleMesh mesh;
+                    for (const int o : exported.objects)
+                        mesh.merge(Plater::combine_mesh_fff(*plater.model().objects[std::size_t(o)], -1));
+                    fs::remove(*path);
+                    store_obj(path_to_utf8(*path).c_str(), &mesh);
+                    if (!fs::exists(*path))
+                        throw ToolFailure("The OBJ file was not written; see app_log", json{{"code", "file_not_written"}});
+                    written = targets_reply(plater.model(), exported);
+                    return json();
+                }
                 if (meshes) {
                     Ops::ExportStlArgs mesh;
                     mesh.path       = *path;
@@ -571,8 +661,24 @@ void register_project_tools(CommandCatalog& catalog)
                     throw refused(done.refusal(), std::string(done.refusal().code) == "file_not_written" ? "See app_log." : "");
                 return json();
             });
-            if (ticket)
-                return await_gcode_export(ctx, *ticket);
+            if (ticket) {
+                ToolResult exported = await_gcode_export(ctx, *ticket);
+                if (!header || exported.is_error)
+                    return exported;
+                exported.data["header"] = gcode_header(*path);
+                const std::optional<int> index = plate.is_number_integer() ? std::optional<int>(plate.get<int>()) : std::nullopt;
+                const json summary = ctx.run_ui([index]() -> json {
+                    PartPlateList&              plates = ui_plater().get_partplate_list();
+                    PartPlate*                  sliced = index ? plates.get_plate(*index) : plates.get_curr_plate();
+                    const GCodeProcessorResult* result = sliced != nullptr ? sliced->get_slice_result() : nullptr;
+                    if (result == nullptr || !sliced->is_slice_result_valid())
+                        return json();
+                    return plate_summary(json::parse(gcode_statistics_json(*result)), *result);
+                });
+                if (!summary.is_null())
+                    exported.data["summary"] = summary;
+                return exported;
+            }
             settle(ctx);
             json reply{{"path", path_to_utf8(*path)}};
             if (!per_object)
