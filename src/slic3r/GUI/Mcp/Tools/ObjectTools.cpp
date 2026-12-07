@@ -2668,7 +2668,7 @@ const std::vector<std::string>& gizmo_acting_args(const std::string& command)
 {
     // The gizmo commands' acting arguments: a call with any of them does the job and opens no gizmo.
     static const std::map<std::string, std::vector<std::string>> acting{
-        {"object_paint", {}}, {"object_measure", {}}, {"object_simplify", {}}, {"part_boolean", {}},
+        {"object_paint", paint_acting_args()}, {"object_measure", {}}, {"object_simplify", {}}, {"part_boolean", {}},
         {"object_cut", {"z", "plane", "keep", "upper", "lower", "to_parts"}},
         {"object_lay_on_face", {"normal", "frame"}},
         {"object_set_brim_ears", {"points", "clear"}}};
@@ -3176,29 +3176,40 @@ void register_object_tools(CommandCatalog& catalog)
     std::vector<std::string> paint_types;
     for (const auto& [name, type] : kPaintTypes)
         paint_types.push_back(name);
+    // A rule paints one part too (paint_from_args()).
+    json paint_schema = with_targets(object_schema({{"type", enum_prop(paint_types, "The painting gizmo to open, or the paint a rule paints.")}}, {"type"}),
+                                     kObjects | kInstances | kParts, true);
+    for (Property& property : paint_rule_props())
+        paint_schema["properties"][property.first] = std::move(property.second);
     NativeCommand paint = with_target_ids(mutate_tool(
         "object_paint", L("Paint on an object"),
         std::string("Open a painting gizmo on an object's instance, the first unless instance is given: type supports opens "
                     "Support Painting, seam Seam Painting, color Color Painting (two filaments or more) and `fuzzy_skin` Paint-on "
                     "fuzzy skin. Painting is left to the gizmo: pick a tool and a brush in its panel and paint with "
                     "`mouse_gesture` strokes on the model. With no target, it opens on the selection as it is.") +
-            kWorkTheGizmo,
-        with_targets(object_schema({{"type", enum_prop(paint_types, "The painting gizmo to open.")}}, {"type"}), kObjects | kInstances, true),
+            paint_rule_description() + kWorkTheGizmo,
+        paint_schema,
         [](const json& args, ToolContext& ctx) {
             EType type = EType::FdmSupports;
             for (const auto& [name, t] : kPaintTypes)
                 if (name == args.value("type", std::string()))
                     type = t;
-            json out = ctx.run_ui([&] { return open_on(args, type, {kObjects | kInstances, true, one_instance}); });
+            json out = ctx.run_ui([&] {
+                if (!acts(args, "object_paint") && args.contains("part"))
+                    throw ToolFailure("part goes with a rule: a painting gizmo opens on an instance", {{"code", "invalid_argument"}});
+                return acts(args, "object_paint") ? paint_from_args(args) : open_on(args, type, {kObjects | kInstances, true, one_instance});
+            });
             settle(ctx);
             return ToolResult::ok(out);
         }));
     paint.examples = json::parse(R"json([
         {"title": "Paint support enforcers on object 0", "calls": [
             {"tool": "object_paint", "args": {"object": 0, "type": "supports"}}]},
-        {"title": "Paint colors on the second instance of object 1", "calls": [
-            {"tool": "object_paint", "args": {"object": 1, "instance": 1, "type": "color"}}]}])json");
+        {"title": "Enforce supports under the overhangs of object 1", "calls": [
+            {"tool": "object_paint", "args": {"object": 1, "type": "supports", "state": "enforce",
+                                              "selector": {"overhang": {"threshold_deg": 45}}}}]}])json");
     catalog.add(reaching({"open_gizmo"}, std::move(paint)));
+    register_paint_tools(catalog);
 
     catalog.add(gizmo_command(
         "object_measure", L("Measure"),

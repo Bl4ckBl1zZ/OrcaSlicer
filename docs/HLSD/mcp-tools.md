@@ -159,7 +159,8 @@ remembered plate type and the plates on the global type. It takes only the types
 | `object_clone` | Copy objects as new objects, as the Clone dialog does | targets; `count`, `arrange` |
 | `object_reload_from_disk` | Load parts again from the files they came from | targets; `all` |
 | `object_arrange` | Arrange every unlocked plate, or one, or fill an object's plate with more of it | `plates`; `spacing`, `rotate`, `align_y`, `multi_material`; `fill_object`, `fill_with`: instances, copies |
-| `object_paint` | Open a painting gizmo on an object's instance | `type`: supports, seam, color, fuzzy_skin; `object`, `instance` |
+| `object_paint` | Paint supports, seams, colors or fuzzy skin on an object's model parts by a rule, or open a painting gizmo on an instance | `type`: supports, seam, color, fuzzy_skin; `object`, `instance`, `part`; acting: `selector`, `action`, `state`, `only_where`, `mode`, `resolution_mm`, `max_new_triangles`, `dry_run` |
+| `object_paint_stats` | What is painted where on model parts: per type and state the area, share and boxes, the painted regions, the facets | targets; `type`; `regions`, `facets`, `limit` |
 | `object_measure` | Open the Measure gizmo on objects, or on the selection as it is | targets |
 | `object_simplify` | Open the Simplify gizmo on a part | `object`, `part` |
 | `object_cut` | Cut an instance along a plane, as the Cut gizmo's Perform cut does, or open the Cut gizmo on it | `object`, `instance`; acting: `z` or `plane`, `keep`: both, upper, lower; `upper`, `lower`: as_cut, place_on_cut, flip; `to_parts` |
@@ -713,10 +714,37 @@ These open a dialog or a gizmo whatever their arguments, and the caller answers 
 | `object_cut` | Cut, on `object`, `instance` | `z`, or `plane` (`point`, `normal`); `keep`; `upper`, `lower`; `to_parts` | connectors, the dovetail, a cut along a contour; `object_fix` repairs the open edges a reply reports |
 | `object_lay_on_face` | Lay on Face, on `object`, `instance` | `normal`, in the object's frame or with `frame: "world"` in the 3D view's | picking one of the flat faces the gizmo finds; the other instances turn with it |
 | `object_set_brim_ears` | Brim Ears, on `object`, `instance` | `points` (bed positions, each with an optional `radius` within 0.1 to 100 mm), or `clear` | Auto-generate, with its angle and detection radius; moving an ear. The ears are the object's, stored in its coordinates, and take effect where its brim type is `painted` |
-| `object_paint` | the painting gizmo of `type`, on `object`, `instance` | none | all painting |
+| `object_paint` | the painting gizmo of `type`, on `object`, `instance` | `selector`, `action`, `state`, `only_where`, `mode`, `resolution_mm`, `max_new_triangles`, `dry_run` (see Painting by rule) | painting with the brush and the gizmo's own tools |
 | `object_measure` | Measure, on `objects` | none | everything |
 | `object_simplify` | Simplify Model, on a part: the one named, or an object's only one | none | the detail level or ratio, and Apply |
 | `part_boolean` | Mesh Boolean, on `object` | none | the operation, the two parts, Delete input, and the button |
+
+### Painting by rule
+
+`object_paint` with an acting argument paints what a rule selects rather than what a brush strokes, so an agent
+paints without aiming a mouse. The rule is a selector: a JSON expression of one key, a condition on the surface (all,
+facets, normal, overhang, `z_range`, slab, halfspace, box, sphere, cylinder, capsule), a brush stroke along points, a
+smart fill or bucket fill from a seed (connected, `same_state`), or and, or and not of others. It is parsed and checked
+in `Mcp/PaintSelector.cpp`, which names the member at fault in a refusal, and compiled per part into a
+`FacetPaint::Selector` (`libslic3r/FacetPaint.hpp`), which paints a part's `TriangleSelector` data as the gizmos store
+it: boundaries cut through facets down to `resolution_mm`, coarsened until the triangles added fit
+`max_new_triangles`.
+
+- **Positions are the 3D view's**, mm as `object_list` gives boxes, read through one instance, or with `frame:
+  "object"` the object's own. Paint belongs to the object, so every instance shows it.
+- **A seed is a point on the surface**: a point snapped to it, a ray's first hit, a facet's centroid, or a pixel of
+  the 3D view, in the logical pixels `mouse_gesture` takes, cast through the live camera. A pixel seed may carry the
+  camera it was read with, as `app_state.camera` gives it, and is refused (`camera_moved`) when the view has moved
+  since; or a screenshot's camera, as its view and projection matrices.
+- **Every part is worked out before anything changes**, so a refusal (`too_fine`, `seed_missed`, an invalid selector)
+  leaves the paint as it was. A change closes the open gizmo, which would otherwise write its own paint back as it
+  closes, and is one undo step named as the gizmo names its edits; the object list, the plate's filaments and the
+  background process are refreshed as after a stroke. `dry_run` reports and changes nothing.
+- **The reply says why paint may do nothing**: enforcers with supports off or automatic, fuzzy skin painted where it is
+  disabled, a selector that touched no facet.
+
+`object_paint_stats` reads paint back in the same frames, with each part's boxes, so a client writes its next
+selector from what it reads.
 
 ### The printing commands' dialogs
 

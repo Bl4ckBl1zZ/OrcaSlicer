@@ -258,6 +258,13 @@ const std::map<std::string, ParameterClass>& classes_by_path()
         {"solid_boolean.target", source({"design_describe"})},
         {"solid_boolean.tool", source({"design_describe"})},
         {"solid_sweep.path", source({"design_describe"})},
+        // Painting by rule: a selector and a state are what their descriptions list; the resolution and the triangle
+        // budget are the caller's.
+        {"object_paint.selector", kDescribed},
+        {"object_paint.state", kDescribed},
+        {"object_paint.only_where", kDescribed},
+        {"object_paint.resolution_mm", kFree},
+        {"object_paint.max_new_triangles", kFree},
     };
     return rows;
 }

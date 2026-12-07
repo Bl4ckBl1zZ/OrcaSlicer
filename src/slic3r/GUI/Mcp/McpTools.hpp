@@ -792,6 +792,19 @@ std::vector<double> part_shape_size(const std::string& shape, const nlohmann::js
 // it. Empty for a command that only opens, and for any other command.
 const std::vector<std::string>& gizmo_acting_args(const std::string& command);
 
+// ---- painting by rule (PaintTools.cpp) -------------------------------------------------------
+
+// object_paint_stats, which register_object_tools() adds after object_paint.
+void register_paint_tools(CommandCatalog& catalog);
+// object_paint's acting arguments, in the order its description names them, their schema properties and what its
+// description says of them ("Acts from arguments: ...").
+const std::vector<std::string>& paint_acting_args();
+std::vector<Property>           paint_rule_props();
+std::string                     paint_rule_description();
+// object_paint called with an acting argument: paints its targets' model parts by its selector, with no gizmo, as one
+// undo step, and replies what changed. Throws ToolFailure. UI thread.
+nlohmann::json paint_from_args(const nlohmann::json& args);
+
 // ---- height ranges (ObjectTools.cpp) ---------------------------------------------------------
 
 // The settings a height range modifier takes: layer_height, the per-region process settings the object

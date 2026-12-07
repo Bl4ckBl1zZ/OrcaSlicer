@@ -32,6 +32,7 @@
 #include <miniz.h>
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
+#include "libslic3r/FacetPaint.hpp"
 #include "libslic3r/TextureDisplacement.hpp"
 #include "libslic3r/EmbossShape.hpp"
 #include "libslic3r/TextConfiguration.hpp"
@@ -943,6 +944,66 @@ TEST_CASE("Volumes sharing a mesh keep their own texture displacement paint", "[
     REQUIRE(model.objects.size() == 2);
     CHECK(texture_paint(*model.objects[0]->volumes.front()) == texture_paint(*first));
     CHECK(texture_paint(*model.objects[1]->volumes.front()) == texture_paint(*second));
+}
+
+// Paint the MCP's object_paint applies by rule, with boundaries cut through the facets, on every channel: what the
+// project file keeps is the paint the call left, triangle for triangle, and the same areas.
+TEST_CASE("Paint applied by rule on every channel survives a project round trip", "[3mf][FacetPaint]")
+{
+    using namespace FacetPaint;
+    const SaveStrategy strategy = GENERATE(SaveStrategy::Zip64 | SaveStrategy::Silence,
+                                           SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SplitModel);
+    INFO("save strategy " << int(strategy));
+
+    Model        source;
+    ModelObject* object = source.add_object();
+    ModelVolume* volume = object->add_volume(make_cube(20., 20., 20.));
+    object->add_instance();
+    const Transform3d instance = object->instances.front()->get_matrix();
+
+    struct Painting
+    {
+        Channel             channel;
+        Selector            selector;
+        EnforcerBlockerType state;
+    };
+    const std::vector<Painting> paintings{
+        {Channel::Support, Selector::z_band(5.3, 12.7), EnforcerBlockerType::ENFORCER},
+        {Channel::Seam, Selector::box({-1., -1., 15.2}, {7.7, 21., 21.}), EnforcerBlockerType::BLOCKER},
+        {Channel::Color, Selector::sphere({10.3, 9.7, 20.}, 4.), EnforcerBlockerType::Extruder3},
+        {Channel::FuzzySkin, Selector::normal(Vec3d::UnitZ(), 10.), EnforcerBlockerType::FUZZY_SKIN},
+    };
+    std::vector<double> areas;
+    for (const Painting& p : paintings) {
+        Request request;
+        request.selector   = p.selector;
+        request.state      = p.state;
+        request.resolution = 0.2;
+        const Result r     = apply_to_volume(*volume, instance, p.channel, request);
+        REQUIRE(r.status == Status::Ok);
+        REQUIRE(r.changed);
+        areas.push_back(r.after.area(p.state));
+        REQUIRE(areas.back() > 0.);
+    }
+
+    ScopedTemporaryFile temp(".3mf");
+    store_project(source, temp.string(), strategy);
+    ScopedTemporaryDir backup_dir("orca_facet_paint_dst");
+    Model              model;
+    REQUIRE(load_project(temp.string(), model, backup_dir));
+    REQUIRE(model.objects.size() == 1);
+    const ModelVolume& loaded = *model.objects.front()->volumes.front();
+    REQUIRE(loaded.mesh().its.indices.size() == volume->mesh().its.indices.size());
+
+    for (size_t i = 0; i < paintings.size(); ++i) {
+        const Painting& p = paintings[i];
+        INFO("channel " << int(p.channel));
+        const FacetsAnnotation& kept = annotation(loaded, p.channel);
+        CHECK(kept.get_data() == annotation(*volume, p.channel).get_data());
+        CHECK(kept.has_facets(loaded, p.state));
+        const Stats stats = statistics(loaded.mesh(), kept.get_data(), {}, max_state(p.channel));
+        CHECK_THAT(stats.area(p.state), Catch::Matchers::WithinRel(areas[i], 1e-9));
+    }
 }
 
 TEST_CASE("A texture displacement layer never loads its image from outside the project", "[3mf]")

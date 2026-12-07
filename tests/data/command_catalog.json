@@ -3307,7 +3307,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Open a painting gizmo on an object's instance, the first unless instance is given: type supports opens Support Painting, seam Seam Painting, color Color Painting (two filaments or more) and `fuzzy_skin` Paint-on fuzzy skin. Painting is left to the gizmo: pick a tool and a brush in its panel and paint with `mouse_gesture` strokes on the model. With no target, it opens on the selection as it is. Read the gizmo's panel with `widget_list {include_imgui: true}`, set its fields with `widget_set_value`, press its buttons with `widget_click`, and click or drag on the model with `mouse_gesture`; `object_select {none: true}` closes it. The gizmo already open on the same target stays open. Reply: gizmo (its name, as `app_state.gizmo` gives it), active, and what is selected (objects, instances, parts).",
+   "description": "Open a painting gizmo on an object's instance, the first unless instance is given: type supports opens Support Painting, seam Seam Painting, color Color Painting (two filaments or more) and `fuzzy_skin` Paint-on fuzzy skin. Painting is left to the gizmo: pick a tool and a brush in its panel and paint with `mouse_gesture` strokes on the model. With no target, it opens on the selection as it is. Acts from arguments: `selector`, `action`, `state`, `only_where`, `mode`, `resolution_mm`, `max_new_triangles`, `dry_run`. With none of them it opens the gizmo. With them it paints by rule with no gizmo, as the gizmo's tools would: every model part of the object, or the part given (a gizmo opens on no part), points in the 3D view being read through the instance named, the first by default. Paint is the object's, which all its instances show. One undo step. Reply: changed (with `dry_run`, `would_change`), the area painted per state before and after (mm2), and per part `facets_selected`, `triangles_added`, `resolution_used_mm` and the areas, where each seed landed, and warnings (the settings that leave the paint unused, a selector that touched nothing). `object_paint_stats` reads paint. Read the gizmo's panel with `widget_list {include_imgui: true}`, set its fields with `widget_set_value`, press its buttons with `widget_click`, and click or drag on the model with `mouse_gesture`; `object_select {none: true}` closes it. The gizmo already open on the same target stays open. Reply: gizmo (its name, as `app_state.gizmo` gives it), active, and what is selected (objects, instances, parts).",
    "destructive": false,
    "examples": [
     {
@@ -3326,14 +3326,19 @@
      "calls": [
       {
        "args": {
-        "instance": 1,
         "object": 1,
-        "type": "color"
+        "selector": {
+         "overhang": {
+          "threshold_deg": 45
+         }
+        },
+        "state": "enforce",
+        "type": "supports"
        },
        "tool": "object_paint"
       }
      ],
-     "title": "Paint colors on the second instance of object 1"
+     "title": "Enforce supports under the overhangs of object 1"
     }
    ],
    "group": "Objects",
@@ -3343,6 +3348,20 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "action": {
+      "description": "set (default) paints state inside the selector; erase removes paint there; replace clears the type's paint on the parts, then paints; clear removes it all and takes no selector.",
+      "enum": [
+       "set",
+       "erase",
+       "replace",
+       "clear"
+      ],
+      "type": "string"
+     },
+     "dry_run": {
+      "description": "Report what would change, and change nothing.",
+      "type": "boolean"
+     },
      "instance": {
       "description": "An instance of the object (`object_list`).",
       "minimum": 0,
@@ -3352,6 +3371,21 @@
       "description": "The instance's id in `object_list`.",
       "minimum": 0,
       "type": "integer"
+     },
+     "max_new_triangles": {
+      "default": 300000,
+      "description": "The triangles a call may add; past it the resolution is coarsened until it fits.",
+      "maximum": 5000000,
+      "minimum": 1000,
+      "type": "integer"
+     },
+     "mode": {
+      "description": "precise (default) cuts the boundary through facets, down to `resolution_mm`; facets paints whole facets, those whose centroid it selects.",
+      "enum": [
+       "precise",
+       "facets"
+      ],
+      "type": "string"
      },
      "object": {
       "description": "Object index (`object_list`).",
@@ -3363,8 +3397,39 @@
       "minimum": 0,
       "type": "integer"
      },
+     "only_where": {
+      "description": "Repaint only the surface in this state now, a state as state names it.",
+      "pattern": "^(enforce|block|fuzzy|none|filament_[0-9]+)$",
+      "type": "string"
+     },
+     "part": {
+      "description": "A part of the object (`object_list`).",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "part_id": {
+      "description": "The part's id in `object_list`.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "resolution_mm": {
+      "default": 0.3,
+      "description": "The longest edge of a triangle on a painted boundary, mm.",
+      "maximum": 50,
+      "minimum": 0.05,
+      "type": "number"
+     },
+     "selector": {
+      "description": "What to paint: an object of one key. `{all: true}`; facets `[ids]` or `{ids, part}`; normal `{direction, max_angle_deg}`; overhang `{threshold_deg, up}`, the facets facing down within `threshold_deg` of the horizontal, as `support_threshold_angle`; `z_range` `{min, max}`; slab `{normal, min, max}`; halfspace `{point, normal}`; box `{min, max}` or `{center, size, rotation_deg}`; sphere `{center, radius}`; cylinder `{base, axis, radius, height}`; capsule `{a, b, radius}`; stroke `{path, radius, connected_only}`, a brush along points or seeds; connected `{seed, angle_deg}`, smart fill from a seed up to edges sharper than `angle_deg` (default 30); `same_state` `{seed, angle_deg}`, bucket fill, the whole selector or an operand of a top-level and; and `[...]`, or `[...]`, not `{...}`. Points are mm in the 3D view, as `object_list` gives boxes, or with frame \"object\" in the object's own coordinates. A seed is `{point}` (snapped to the surface), `{ray: {origin, direction}}`, `{facet, part}` or `{pixel: [u, v]}`, logical pixels of the 3D view as `mouse_gesture` takes them; with camera, `app_state.camera` (refused once the view moved) or a screenshot's `{view_matrix, projection_matrix, width, height}`.",
+      "type": "object"
+     },
+     "state": {
+      "description": "The state painted: supports and seam enforce or block, `fuzzy_skin` fuzzy, color `filament_<n>` (a slot of `filament_list`), or none. Needed by set and replace.",
+      "pattern": "^(enforce|block|fuzzy|none|filament_[0-9]+)$",
+      "type": "string"
+     },
      "type": {
-      "description": "The painting gizmo to open.",
+      "description": "The painting gizmo to open, or the paint a rule paints.",
       "enum": [
        "supports",
        "seam",
@@ -3387,6 +3452,111 @@
    ],
    "read_only": false,
    "title": "Paint on an object"
+  },
+  {
+   "completion": "immediate",
+   "description": "What is painted where on model parts: the objects', instances' or parts' named, else the selection's. Per part: object, part, instance and their ids, name, facets, box (mm in the 3D view, through the instance, the first of an object), `box_object` (the object's own coordinates), `surface_mm2`, and channels, by type (supports, seam, color, `fuzzy_skin`), each with its states (enforce, block, fuzzy, `filament_<n>`), their area in mm2, fraction of the surface, triangles and boxes. Without type it lists only the types painted. regions adds the connected painted regions, largest first (state, area, box, centroid, `mean_normal`, flatness), so a patch under an overhang tells from a stray one; facets adds the facet ids painted in each state. These are the coordinates `object_paint` selectors take.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "objects": [
+         0
+        ],
+        "regions": true,
+        "type": "supports"
+       },
+       "tool": "object_paint_stats"
+      }
+     ],
+     "title": "Where object 0 has support paint"
+    }
+   ],
+   "group": "Objects",
+   "guard": "inspect",
+   "has_own_action": false,
+   "idempotent": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "facets": {
+      "description": "Add the ids of the facets painted. Default false.",
+      "type": "boolean"
+     },
+     "instance_ids": {
+      "description": "The instances' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "instances": {
+      "description": "`[[object, instance], ...]`",
+      "items": {
+       "type": "array"
+      },
+      "type": "array"
+     },
+     "limit": {
+      "default": 20,
+      "description": "Regions per type and part; facet ids per state, at least 200.",
+      "maximum": 1000,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "object_ids": {
+      "description": "The objects' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "objects": {
+      "description": "Object indices.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "part_ids": {
+      "description": "The parts' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "parts": {
+      "description": "`[[object, part], ...]`",
+      "items": {
+       "type": "array"
+      },
+      "type": "array"
+     },
+     "regions": {
+      "description": "Add the connected painted regions. Default false.",
+      "type": "boolean"
+     },
+     "type": {
+      "description": "Read this type only, painted or not.",
+      "enum": [
+       "supports",
+       "seam",
+       "color",
+       "fuzzy_skin"
+      ],
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "key": "object_paint_stats",
+   "listed": true,
+   "open_world": false,
+   "operations": [],
+   "read_only": true,
+   "title": "Paint statistics"
   },
   {
    "completion": "immediate",

@@ -198,6 +198,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/McpTools.hpp
     GUI/Mcp/McpPluginCaller.cpp
     GUI/Mcp/McpPluginCaller.hpp
+    GUI/Mcp/PaintSelector.cpp
+    GUI/Mcp/PaintSelector.hpp
+    GUI/Mcp/PaintStats.cpp
+    GUI/Mcp/PaintStats.hpp
     GUI/Mcp/Printers/HostClient.cpp
     GUI/Mcp/Printers/PrintSend.cpp
     GUI/Mcp/Printers/PrinterAccess.cpp
@@ -210,6 +214,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/FilamentTools.cpp
     GUI/Mcp/Tools/GuiTools.cpp
     GUI/Mcp/Tools/ObjectTools.cpp
+    GUI/Mcp/Tools/PaintTools.cpp
     GUI/Mcp/Tools/PlateAnalysisTools.cpp
     GUI/Mcp/Tools/PlateTools.cpp
     GUI/Mcp/Tools/PluginTools.cpp
