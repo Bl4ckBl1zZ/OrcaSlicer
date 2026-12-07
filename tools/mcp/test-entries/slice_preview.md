@@ -548,3 +548,51 @@ checked not to be a person's own folder (`APPDATA` or `~` plus `OrcaSlicer`), wh
 
 **Strength:** Strong — what the profile fixes (layers, heights, slots, codes, switches) is compared exactly and read
 back from the G-code or the 3MF; what the slicer works out (grams, times, adaptive profiles) is held to stated bounds.
+
+## `test_plate_analysis`
+`test_plate_analysis.py` · Python
+
+**Tests:** What a sliced plate is read for beyond the Preview: `plate_analyze`'s checks and verdicts,
+`plate_validate`'s errors and warnings without slicing, `plate_slice_section`'s cross-section, `plate_slice_stats`'s
+`filaments`, `warnings`, `details` and `every`, and `plate_list`'s `slice_state` and `prime_tower`. It runs on the
+default printer, the Generic Klipper Printer 0.4 nozzle with 0.20mm Standard @MyKlipper and Generic PLA (0.2 mm layers,
+the prime tower on, no silent-mode estimate).
+
+**Starts from:** `start(client)`, whose `presets()` must be the default printer's, and `plates()` `"" 0 *`.
+
+**Leaves:** A project with the scenario's cube and overhang, sliced; nothing in the presets or the data folder.
+
+**Reads:** `plates()` of `checks.py`.
+
+**Scenario: a cube, sliced and analysed**
+
+A 20 mm cube at the middle of plate 0 (`object_add_shape`).
+
+| # | Step | Also checked |
+|---|---|---|
+| 1 | `plate_list {include: ["slice_state", "prime_tower"]}` | `slice_state.state` `not_sliced`; `prime_tower` null, or a box with `size` both > 0 and `source` `estimate` (To settle: whether the Prepare view draws a one-colour plate's tower) |
+| 2 | `plate_validate` | `ok` true, `errors` [], `printable_instances` 1, `print_checked` true |
+| 3 | `plate_analyze {checks: ["flow"]}` | refused, "has no up-to-date slice" and `plate_slice {"plates": 0}` |
+| 4 | `plate_slice`, then `plate_list {include: ["slice_state"]}` | `[0 ok]` with `layers` 100; `slice_state.state` `sliced` |
+| 5 | `plate_analyze {checks: ["summary", "flow", "cooling", "first_layer", "multi_material"]}` | one entry per check; `summary.layer_count` 100, `summary.objects` one row with `object` 0 and its `object_id`; `verdicts` holds the five checks but summary; `verdict` is the worst of them |
+| 6 | `plate_analyze {checks: ["region"], params: {region: {box: [x0, y0, x1, y1], min_z: 5, max_z: 6}}}` with the cube's XY extent from `object_list` | `region` with a volume > 0; with a box off the cube, 0 |
+| 7 | `plate_analyze {checks: ["diff"]}` | `diff.available` false: nothing analysed before this slice |
+| 8 | `plate_slice_section {layer: 50}`, then `{z: 10.0}` | `layer` 50, `z` 10.0 for both; `moves` with an outer wall length > 0; `geometry` with one island of about 400 mm² (± 5 %) |
+| 9 | `plate_slice_section {layer: 50, z: 10}` and `{layer: 101}` | each refused: "Give layer or z", then "has layers 1..100" |
+| 10 | `plate_slice_stats {include: ["filaments", "details", "layers"], every: 10}` | `filaments` one row, `slot` 1, `g` > 0; `summary.layer_heights` `{first: 0.2, common: 0.2}`; `layers.total` 10, items `layer` 1, 11, …, 91, each with `mm3` > 0 |
+| 11 | `plate_slice_stats {time_mode: "silent"}` | refused: the printer has no silent-mode estimate |
+| 12 | `settings_set {values: {sparse_infill_density: "30%"}}`, `plate_slice`, `plate_analyze {checks: ["diff"]}` | `diff.available` true, `changes` naming a sparse infill volume with a positive `delta` |
+| 13 | an object partly off the plate (`object_transform` to x -10), `plate_validate` | `ok` false, an `outside_plate` error naming `object` 0 with a `fix`; `plate_list {include: ["slice_state"]}` not `sliced` |
+
+**Not checked:**
+
+- `supports`, `overhangs`, `unsupported`, `seams` and `thin_features` against a model that needs them: their numbers
+  follow libslic3r's `SliceAnalysis`, whose own tests cover them; here step 5 runs some only for their shape.
+- Silent-mode times: the default printer has no silent-mode estimate (see `test_slice_preview`).
+- `warnings`' contents: the cube slices without one; the slicer's warnings are its notifications' text.
+- A G-code file opened for viewing, whose print has no sliced geometry: the refusal of `unsupported` and the null
+  `geometry` follow the same test of the print, read in step 8.
+- `prime_tower`'s `source` `sliced`: the cube's one colour slices no tower.
+
+**Strength:** Partial — the replies' shapes and the values the profile fixes are compared; the analysis' numbers are
+held to bounds or only run.

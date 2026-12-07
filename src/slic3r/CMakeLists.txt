@@ -210,6 +210,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/FilamentTools.cpp
     GUI/Mcp/Tools/GuiTools.cpp
     GUI/Mcp/Tools/ObjectTools.cpp
+    GUI/Mcp/Tools/PlateAnalysisTools.cpp
     GUI/Mcp/Tools/PlateTools.cpp
     GUI/Mcp/Tools/PluginTools.cpp
     GUI/Mcp/Tools/PresetTools.cpp

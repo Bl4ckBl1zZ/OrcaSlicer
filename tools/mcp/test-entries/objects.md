@@ -815,3 +815,40 @@ counts undo steps by undoing them, checks a lock, a duplicate and a plate's sett
 arranger and Scale to Fit work out to stated properties and tolerances, reads the copies a print leaves out and the
 print order in the G-code, checks what the project keeps through the file, and shows keep_painting's effect against
 the preference turned off.
+
+## `test_plate_order`
+`test_plate_order.py` · Python
+
+**Tests:** The plate order: `plate_add {count}` adding several plates as one undo step, and `plate_move` moving a plate
+to another index with its objects, its name and its own settings, as the plate's "move to the front" icon does for
+index 0. It runs on the default printer, the Generic Klipper Printer 0.4 nozzle with 0.20mm Standard @MyKlipper and
+Generic PLA.
+
+**Starts from:** `start(client)`, checking that `plates()` is `"" 0 *`.
+
+**Leaves:** A project of four plates, with the cubes the scenario added; nothing in the presets or the data folder.
+
+**Reads:** `plates()` and `objects()` of `checks.py` (test-entries/objects.md, `test_objects`), and `snapshots()`.
+
+**Scenario: adding and moving plates**
+
+| # | Step | Plates after | Also checked |
+|---|---|---|---|
+| 1 | `plate_add {count: 3}` | `"" 0` · `"" 0` · `"" 0` · `"" 0 *` | reply `added` 3 and `plate` 3; `snapshots()` gains exactly one snapshot |
+| 2 | `undo` | `"" 0 *` | the three plates go in one step |
+| 3 | `redo`; a cube on plate 1 (`object_add_shape`, then `object_transform {object: 0, plate: 1}`); `plate_rename {plate: 1, name: "one"}`; `plate_set_settings {plate: 1, values: {print_sequence: "by object"}}` | `"" 0` · `"one" 1 *` · `"" 0` · `"" 0` | `plate_get_settings {plate: 1}` gives `print_sequence` `by object` |
+| 4 | `plate_move {plate: 1, to: 3}` | `"" 0` · `"" 0` · `"" 0` · `"one" 1 *` | reply `plate` 3, `from` 1, `current` 3; `objects()`: the cube on plate 3; `plate_get_settings {plate: 3}` gives `print_sequence` `by object` and plate 1 none of its own |
+| 5 | `undo` | `"" 0` · `"one" 1 *` · `"" 0` · `"" 0` | one step takes the move back, the cube on plate 1 |
+| 6 | `plate_move {plate: 2, to: 2}`, then `{plate: 0, to: 4}`, then `{plate: 9, to: 0}` | as after 5 | each refused: "is at index 2 already", then "Plate 4 does not exist (the project has plates 0..3)", then "Plate 9 ..."; `snapshots()` unchanged |
+| 7 | `plate_add {count: 40}` | 36 plates, the last current | reply `added` 32: as many as there is room for |
+| 8 | `plate_add` | as after 7 | refused as Info, "Cannot add another plate (maximum reached)." |
+
+**Not checked:**
+
+- A plate's prime tower position after a move: the default printer's tower position is checked only through
+  `plate_list`'s `wipe_tower`, which the step's plate does not set.
+- A move while slicing: a refusal the reply's words carry, as `plate_duplicate`'s does in `test_objects`.
+- A sliced plate's result after a move: the move invalidates the plates' results, which `plate_list {include:
+  ["slice_state"]}` shows and `test_plate_analysis` reads.
+
+**Strength:** Strong — each step compares the whole plate list, the objects and the undo history.

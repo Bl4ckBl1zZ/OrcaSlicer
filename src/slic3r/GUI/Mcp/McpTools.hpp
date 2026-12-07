@@ -86,6 +86,9 @@ void register_app_tools(CommandCatalog& catalog, bool cad);
 void register_project_tools(CommandCatalog& catalog);
 void register_object_tools(CommandCatalog& catalog);    // Objects and Parts
 void register_plate_tools(CommandCatalog& catalog);
+// plate_analyze, plate_validate, plate_slice_section and plate_move (PlateAnalysisTools.cpp), which
+// register_plate_tools() adds after its own.
+void register_plate_analysis_tools(CommandCatalog& catalog);
 void register_preset_tools(CommandCatalog& catalog);    // Presets and settings
 void register_filament_tools(CommandCatalog& catalog);
 void register_printer_tools(CommandCatalog& catalog);   // Printers and prints
@@ -842,5 +845,17 @@ nlohmann::json preview_state(GCodeViewer& viewer);
 // Whether the Preview's toolpaths are `result`'s. It loads a plate's only while it is shown, so after
 // another plate is selected it keeps the last one's. UI thread.
 bool viewer_holds(const GCodeViewer& viewer, const GCodeProcessorResult* result);
+
+// What plate_list and plate_slice_stats add on request (PlateAnalysisTools.cpp). UI thread.
+// Plate `plate`'s slice state: {state, reason, percent}, state one of slicing, empty, sliced, failed,
+// invalid, invalidated, cancelled and not_sliced.
+nlohmann::json plate_slice_state(int plate);
+// The Prepare view's prime tower of plate `plate`: {min, max, size, height, source}, null when it has none.
+nlohmann::json plate_prime_tower(int plate);
+// Every args.every-th of `layers`, from the first.
+nlohmann::json every_layer(const nlohmann::json& layers, const nlohmann::json& args);
+// Adds to plate_slice_stats's reply `out` the parts args.include asks for beyond the Preview's (filaments,
+// warnings, details) and, for args.time_mode "silent", the silent-mode times; throws ToolFailure.
+void extend_slice_stats(nlohmann::json& out, const nlohmann::json& args, int plate);
 
 }}} // namespace Slic3r::GUI::Mcp
