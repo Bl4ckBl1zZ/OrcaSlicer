@@ -32,8 +32,12 @@
 #include <miniz.h>
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
+#include "libslic3r/FacetPaint.hpp"
 #include "libslic3r/TextureDisplacement.hpp"
+#include "libslic3r/EmbossShape.hpp"
+#include "libslic3r/TextConfiguration.hpp"
 #include <memory>
+#include <optional>
 #include <cstdint>
 #include <ios>
 #include <nlohmann/json.hpp>
@@ -743,6 +747,38 @@ TEST_CASE("A project whose components reference themselves fails to load", "[3mf
     REQUIRE_FALSE(loaded);
 }
 
+TEST_CASE("Components that share an off-center mesh keep their placement", "[3mf][Regression]")
+{
+    // The importer centers a mesh on its first use and shares it with every later component that uses it, so each
+    // of those volumes has to apply the same centering shift before its component transform.
+    // One box mesh (x 10..12, y 0..4, z 0..1) used by four components: rotated 90 degrees about X (its first use),
+    // rotated the same way and moved 20 mm along X, scaled 2x along X and moved 40 mm, moved 80 mm.
+    ScopedTemporaryDir backup_dir("orca_shared_mesh");
+    Model              model;
+    REQUIRE(load_project(std::string(TEST_DATA_DIR) + "/test_3mf/shared_mesh_components.3mf", model, backup_dir));
+    REQUIRE(model.objects.size() == 1);
+    const ModelVolumePtrs& volumes = model.objects.front()->volumes;
+    REQUIRE(volumes.size() == 4);
+
+    // Where each component puts the box, in object coordinates.
+    const std::vector<std::pair<Vec3d, Vec3d>> expected = {
+        { { 10., -1., 0. }, { 12., 0., 4. } },
+        { { 30., -1., 0. }, { 32., 0., 4. } },
+        { { 60., 0., 0. }, { 64., 4., 1. } },
+        { { 90., 0., 0. }, { 92., 4., 1. } },
+    };
+    for (size_t i = 0; i < volumes.size(); ++i) {
+        INFO("volume " << i);
+        REQUIRE(volumes[i]->mesh_ptr() == volumes.front()->mesh_ptr());
+        const BoundingBoxf3 box = volumes[i]->mesh().transformed_bounding_box(volumes[i]->get_matrix());
+        for (int axis = 0; axis < 3; ++axis) {
+            INFO("axis " << axis);
+            CHECK_THAT(box.min(axis), Catch::Matchers::WithinAbs(expected[i].first(axis), 1e-6));
+            CHECK_THAT(box.max(axis), Catch::Matchers::WithinAbs(expected[i].second(axis), 1e-6));
+        }
+    }
+}
+
 TEST_CASE("A project in the 2.4.x layout keeps auto drop off from its build item", "[3mf][Regression]")
 {
     // 2.4.x wrote auto_drop on the build item and left it off the object, so the object is re-laid out here.
@@ -908,6 +944,66 @@ TEST_CASE("Volumes sharing a mesh keep their own texture displacement paint", "[
     REQUIRE(model.objects.size() == 2);
     CHECK(texture_paint(*model.objects[0]->volumes.front()) == texture_paint(*first));
     CHECK(texture_paint(*model.objects[1]->volumes.front()) == texture_paint(*second));
+}
+
+// Paint the MCP's object_paint applies by rule, with boundaries cut through the facets, on every channel: what the
+// project file keeps is the paint the call left, triangle for triangle, and the same areas.
+TEST_CASE("Paint applied by rule on every channel survives a project round trip", "[3mf][FacetPaint]")
+{
+    using namespace FacetPaint;
+    const SaveStrategy strategy = GENERATE(SaveStrategy::Zip64 | SaveStrategy::Silence,
+                                           SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SplitModel);
+    INFO("save strategy " << int(strategy));
+
+    Model        source;
+    ModelObject* object = source.add_object();
+    ModelVolume* volume = object->add_volume(make_cube(20., 20., 20.));
+    object->add_instance();
+    const Transform3d instance = object->instances.front()->get_matrix();
+
+    struct Painting
+    {
+        Channel             channel;
+        Selector            selector;
+        EnforcerBlockerType state;
+    };
+    const std::vector<Painting> paintings{
+        {Channel::Support, Selector::z_band(5.3, 12.7), EnforcerBlockerType::ENFORCER},
+        {Channel::Seam, Selector::box({-1., -1., 15.2}, {7.7, 21., 21.}), EnforcerBlockerType::BLOCKER},
+        {Channel::Color, Selector::sphere({10.3, 9.7, 20.}, 4.), EnforcerBlockerType::Extruder3},
+        {Channel::FuzzySkin, Selector::normal(Vec3d::UnitZ(), 10.), EnforcerBlockerType::FUZZY_SKIN},
+    };
+    std::vector<double> areas;
+    for (const Painting& p : paintings) {
+        Request request;
+        request.selector   = p.selector;
+        request.state      = p.state;
+        request.resolution = 0.2;
+        const Result r     = apply_to_volume(*volume, instance, p.channel, request);
+        REQUIRE(r.status == Status::Ok);
+        REQUIRE(r.changed);
+        areas.push_back(r.after.area(p.state));
+        REQUIRE(areas.back() > 0.);
+    }
+
+    ScopedTemporaryFile temp(".3mf");
+    store_project(source, temp.string(), strategy);
+    ScopedTemporaryDir backup_dir("orca_facet_paint_dst");
+    Model              model;
+    REQUIRE(load_project(temp.string(), model, backup_dir));
+    REQUIRE(model.objects.size() == 1);
+    const ModelVolume& loaded = *model.objects.front()->volumes.front();
+    REQUIRE(loaded.mesh().its.indices.size() == volume->mesh().its.indices.size());
+
+    for (size_t i = 0; i < paintings.size(); ++i) {
+        const Painting& p = paintings[i];
+        INFO("channel " << int(p.channel));
+        const FacetsAnnotation& kept = annotation(loaded, p.channel);
+        CHECK(kept.get_data() == annotation(*volume, p.channel).get_data());
+        CHECK(kept.has_facets(loaded, p.state));
+        const Stats stats = statistics(loaded.mesh(), kept.get_data(), {}, max_state(p.channel));
+        CHECK_THAT(stats.area(p.state), Catch::Matchers::WithinRel(areas[i], 1e-9));
+    }
 }
 
 TEST_CASE("A texture displacement layer never loads its image from outside the project", "[3mf]")
@@ -2899,4 +2995,65 @@ SCENARIO("a rendered no-light thumbnail does not suppress the plate thumbnail", 
             }
         }
     }
+}
+
+TEST_CASE("A text part's arc radius survives a project round trip", "[3mf][Emboss]")
+{
+    ScopedTemporaryDir  backup_dir("orca_arc_text_reload");
+    ScopedTemporaryFile file(".3mf");
+    Model               source;
+    ModelObject        *object = source.add_object();
+    object->add_instance();
+    // A text bent along a circle, then a straight one as every project had before the radius existed.
+    const std::optional<float> radii[] = {-12.5f, std::nullopt};
+    double                     size    = 1.;
+    for (const std::optional<float> &radius : radii) {
+        ModelVolume      *volume = object->add_volume(make_cube(size, size, size));
+        TextConfiguration text;
+        text.text                  = "Radial";
+        text.style.prop.arc_radius = radius;
+        volume->text_configuration = text;
+        volume->emboss_shape       = EmbossShape{};
+        size += 1.;
+    }
+    store_project(source, file.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+
+    Model restored;
+    REQUIRE(load_project(file.string(), restored, backup_dir));
+    REQUIRE(restored.objects.size() == 1);
+    const ModelVolumePtrs &volumes = restored.objects.front()->volumes;
+    REQUIRE(volumes.size() == 2);
+
+    REQUIRE(volumes[0]->text_configuration.has_value());
+    const std::optional<float> &bent = volumes[0]->text_configuration->style.prop.arc_radius;
+    REQUIRE(bent.has_value());
+    CHECK_THAT(static_cast<double>(*bent), Catch::Matchers::WithinAbs(-12.5, 1e-4));
+
+    REQUIRE(volumes[1]->text_configuration.has_value());
+    CHECK_FALSE(volumes[1]->text_configuration->style.prop.arc_radius.has_value());
+}
+
+TEST_CASE("A text part's arc radius that is not a number is dropped on load", "[3mf][Emboss]")
+{
+    const std::string   bad = GENERATE("nan", "inf", "-inf");
+    ScopedTemporaryDir  backup_dir("orca_arc_text_bad");
+    ScopedTemporaryFile file(".3mf");
+    Model               source;
+    ModelObject        *object = source.add_object();
+    object->add_instance();
+    ModelVolume      *volume = object->add_volume(make_cube(1., 1., 1.));
+    TextConfiguration text;
+    text.style.prop.arc_radius = 12.5f;
+    volume->text_configuration = text;
+    volume->emboss_shape       = EmbossShape{};
+    store_project(source, file.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+    REQUIRE(replace_in_3mf_entry(file.string(), "model_settings.config", "arc_radius=\"12.5\"", "arc_radius=\"" + bad + "\""));
+
+    Model restored;
+    REQUIRE(load_project(file.string(), restored, backup_dir));
+    REQUIRE(restored.objects.size() == 1);
+    REQUIRE(restored.objects.front()->volumes.size() == 1);
+    const ModelVolume &loaded = *restored.objects.front()->volumes.front();
+    REQUIRE(loaded.text_configuration.has_value());
+    CHECK_FALSE(loaded.text_configuration->style.prop.arc_radius.has_value());
 }

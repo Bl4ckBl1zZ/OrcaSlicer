@@ -8,13 +8,14 @@ This is an unofficial build of [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSl
   distro of its own, `OrcaSlicer-BambuBridge`. Bambu's plug-in is not part of these downloads: OrcaSlicer
   downloads it from Bambu's servers when you install the network plug-in. The build also acknowledges and
   retries a print that A1 firmware rejects with error `050x-409D` when a BMCU is attached.
-- **MCP server (Windows and macOS).** An AI agent on the same computer (Claude Code, Claude Desktop through
-  `orca-mcp-bridge`) can inspect and edit the open project. It is **off by default**, listens on
-  `127.0.0.1` only and needs an access token: *Preferences > General > MCP server (AI agent control)*.
-- **Printer tools.** `printer_list`, `printer_status`, `print_send` and `printer_control` reach the printers
-  OrcaSlicer already knows. Two switches in the same Preferences section enable them, and both are **off by
-  default**. Every print sent and every print stopped waits for your click in a confirmation window, unless
-  you also switch on *Send print jobs without asking me* (for starting prints from another device).
+- **MCP server (Windows and macOS).** OrcaSlicer's own MCP server: an AI agent on the same computer
+  (Claude Code over HTTP, Claude Desktop through `orca-slicer --mcp-stdio`) can inspect and edit the open
+  project. It is **off by default**: *Preferences > General > AI features > MCP server*.
+- **Printer tools.** `printer_device_list`, `printer_device_status`, `printer_device_send` and
+  `printer_device_control` reach the Bambu Lab and print-host printers OrcaSlicer already knows. Two switches
+  in the same Preferences section enable them, and both are **off by default**. Every print sent and every
+  print stopped waits for your click in a confirmation window, unless you also switch on *Send print jobs
+  without asking me* (for starting prints from another device).
 
 ## Downloads
 
