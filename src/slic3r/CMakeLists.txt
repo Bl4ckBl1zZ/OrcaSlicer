@@ -193,6 +193,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/McpPersonRun.hpp
     GUI/Mcp/McpRecorder.cpp
     GUI/Mcp/McpRecorder.hpp
+    GUI/Mcp/McpSafety.cpp
+    GUI/Mcp/McpSafety.hpp
     GUI/Mcp/McpTargets.cpp
     GUI/Mcp/McpTargets.hpp
     GUI/Mcp/McpTools.hpp
@@ -241,6 +243,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/OffscreenRenderer.hpp
     GUI/Mcp/PreviewRenderer.cpp
     GUI/Mcp/PreviewRenderer.hpp
+    GUI/Mcp/ProjectLoadGuard.cpp
+    GUI/Mcp/ProjectLoadGuard.hpp
     GUI/Mcp/RecordingSettings.cpp
     GUI/Mcp/RecordingSettings.hpp
     GUI/Mcp/RecordingSink.cpp

@@ -3,6 +3,7 @@
 #include <boost/filesystem/path.hpp>
 
 #include <ctime>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -48,5 +49,23 @@ boost::filesystem::path replay_output_dir(std::time_t when = std::time(nullptr))
 // file, or by one with any of `companions` (the extensions of files made from it later), gets "-2", "-3"...
 boost::filesystem::path timestamped_path(const boost::filesystem::path& dir, const std::string& kind, const std::string& extension,
                                          const std::vector<std::string>& companions = {}, std::time_t when = std::time(nullptr));
+
+// The folders an agent's file arguments may name (docs/HLSD/mcp-server.md, "Safety gates"). The functions above that
+// resolve a call's path check them: resolve_input_path() that the file is inside a read folder, resolve_output_path()
+// and resolve_output_dir() that the folder is inside a write folder and not one of the app's own, and that the file is
+// neither a symbolic link nor a hard link to another name. output_dir() is always both. Links are followed before
+// the folders are compared.
+struct PathLimits
+{
+    std::vector<boost::filesystem::path> read;
+    std::vector<boost::filesystem::path> write;
+    // Never written, whatever `write` says, except inside output_dir(): the data folder and the app's own files.
+    std::vector<boost::filesystem::path> app_dirs;
+};
+// Where the limits come from: the GUI installs a provider when the automation runtime starts; without one, or when
+// it returns nullopt, nothing is limited (the core's tests). Any thread calls it.
+void set_path_limits_provider(std::function<std::optional<PathLimits>()> provider);
+// The limits in force, output_dir() added to both lists; nullopt when nothing is limited.
+std::optional<PathLimits> path_limits();
 
 }}} // namespace Slic3r::GUI::Mcp

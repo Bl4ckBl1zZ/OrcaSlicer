@@ -9,6 +9,7 @@
 #include "slic3r/GUI/Mcp/McpEndpoint.hpp"
 #include "slic3r/GUI/Mcp/McpPaths.hpp"
 #include "slic3r/GUI/Mcp/McpRecorder.hpp"
+#include "slic3r/GUI/Mcp/McpSafety.hpp"
 #include "slic3r/GUI/Mcp/McpTargets.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/ModalTracker.hpp"
@@ -468,6 +469,21 @@ json preferences_settings(const AppConfig& config, const std::vector<Ops::Prefer
     return out;
 }
 
+namespace {
+
+// The names of the project history's entries Undo (`undo`) or Redo would take back or put back, nearest first, as the
+// canvas's Undo and Redo lists show them; at most `limit`.
+json history_names(Plater& plater, bool undo, int limit = 200)
+{
+    json        names = json::array();
+    const char* text  = nullptr;
+    for (int i = 0; i < limit && plater.undo_redo_string_getter(undo, i, &text); ++i)
+        names.push_back(text != nullptr ? std::string(text) : std::string());
+    return names;
+}
+
+} // namespace
+
 void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
 {
     catalog.add(inspect_tool(
@@ -498,10 +514,21 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
         "selector options (*) / ( ), list rows \"- row | cells\", secrets [******], \" (disabled)\" after a disabled "
         "control; menus closed unseen (a menu a call opened that no reply listed), `dialog_auto_answer` rules in force, "
         "notifications, print host uploads (state, progress, error), the open gizmo, running jobs and a running "
-        "recording.",
+        "recording. The project's history: undo and redo, the names of the entries `undo` and `redo` would take back and put "
+        "back, nearest first (at most 200 each). `path_roots`: the folders file arguments may name, read and write "
+        "(docs/HLSD/mcp-server.md, Safety gates), null when nothing is limited.",
         object_schema({}), [](const json&, ToolContext& ctx) {
             AutomationRuntime& runtime = ctx.runtime();
-            return ToolResult::ok(ctx.run_ui([&runtime] { return app_state(runtime); }));
+            json               state   = ctx.run_ui([&runtime] {
+                json out = app_state(runtime);
+                if (Plater* plater = wxGetApp().plater(); plater != nullptr) {
+                    out["undo"] = history_names(*plater, true);
+                    out["redo"] = history_names(*plater, false);
+                }
+                return out;
+            });
+            state["path_roots"] = path_roots_json();
+            return ToolResult::ok(std::move(state));
         }));
 
     NativeCommand wait = inspect_tool(
@@ -567,7 +594,10 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
     // whatever tab is shown. Each has an action of its own, in the Speed Dial's section Commands.
     const json history = object_schema(
         {{"history", enum_prop({"design", "project"}, "The history: design, the Design tab's (with the CAD feature on), or project. "
-                                                      "Default: the Design tab's while it is shown, else the project's.")}});
+                                                      "Default: the Design tab's while it is shown, else the project's.")},
+         {"steps", {{"type", "integer"}, {"minimum", 1}, {"maximum", 50},
+                    {"description", "How many entries to take back or put back, one after another (default 1). The reply names "
+                                    "the project's entries in `undone` or `redone`; when fewer could be, it says so in `note`."}}}});
     // A person's pick does what the Edit menu's item does, and shows nothing where it would be greyed. An automated
     // call, action_run of its action included, acts on the history MenuItems::undo_redo() picks: the Design tab's through its
     // gate, whose refusals say why, and the project's as the Edit menu's item does.
@@ -577,8 +607,44 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
         const CommandFn picked = NativeCommands::ui_command(command.key, command.title, command.group, history,
                                                             [redo](const json& args) { return MenuItems::picked_undo_redo(args, redo); })
                                      .run;
-        command.run = [picked, automated = std::move(command.run)](const json& args, ToolContext& ctx) {
-            return ctx.person() ? picked(args, ctx) : automated(args, ctx);
+        command.run = [picked, automated = std::move(command.run), redo](const json& args, ToolContext& ctx) -> ToolResult {
+            if (ctx.person())
+                return picked(args, ctx);
+            if (!args.contains("steps"))
+                return automated(args, ctx);
+            // Step by step, each as one call would; the first step's refusal is the call's, a later one ends the steps.
+            const int steps = arg_int(args, "steps", 1);
+            json      one   = args;
+            one.erase("steps");
+            json       names = json::array();
+            ToolResult last;
+            for (int i = 0; i < steps; ++i) {
+                const json name = ctx.run_ui([redo]() -> json {
+                    const json next = history_names(ui_plater(), !redo, 1);
+                    return next.empty() ? json() : next.front();
+                });
+                ToolResult step;
+                try {
+                    step = automated(one, ctx);
+                } catch (const ToolFailure&) {
+                    if (i == 0)
+                        throw;
+                    break;
+                }
+                if (step.is_error) {
+                    if (i == 0)
+                        return step;
+                    break;
+                }
+                last = std::move(step);
+                names.push_back(name);
+            }
+            if (last.data.is_object() && last.data.value("history", std::string()) == "project")
+                last.data[redo ? "redone" : "undone"] = names;
+            if (int(names.size()) < steps)
+                last.data["note"] = "Only " + std::to_string(names.size()) + " of " + std::to_string(steps) + " steps could be " +
+                                    (redo ? "redone" : "undone") + ".";
+            return last;
         };
         return own_action(std::move(command), L("Commands"), std::move(icon));
     };

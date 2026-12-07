@@ -142,6 +142,42 @@ holds the URL, port, pid and token, so the stdio bridge and the test harness con
 it is written owner-only and removed on stop only by the process it names, since windows sharing a configuration
 folder share the file.
 
+## Safety gates
+
+A token lets an agent drive the app, but some settings and files reach past the app: a post-processing script runs a
+program on export, the print host decides where files and credentials go, a plug-in picker can install software, and
+custom G-code runs on the printer as written. The gates keep those in the user's hands. They judge every call but a
+person's (`ToolContext::person()`, a pick from the Speed Dial or a menu): an agent's, a replay's, a plug-in's and a
+Python script's, whether or not scripts run unrestricted, since that switch judges a script's own Python code, not
+the tools it calls. A person using the GUI never meets them. The code is in `Mcp/McpConfigGuard`, `Mcp/McpSafety`,
+`Mcp/ProjectLoadGuard` and `Mcp/McpPaths`.
+
+**Settings.** `McpConfigGuard` sorts a key into a kind by the print config's definition: `script` (`post_process`),
+`network` (the print host, its `printhost_*` login, `host_type`, the printer agent), `plugin` (plug-in pickers and
+their overrides) and `gcode` (the custom G-code text fields). Every command that writes settings (`settings_set`,
+`plate_set_settings`, the project values `filament_set_flushing` writes) refuses a call naming one with
+`forbidden_key`, details `keys` and `kind`, before anything changes. `gcode` keys, and a plate's custom G-code at a
+layer, pass while the user allows it: the preference `mcp_allow_gcode_edit`, off by default, a Preferences checkbox
+that automation can neither see nor set. `preset_import` reads the file first and refuses one that sets a guarded key
+to something other than empty or the default (a `.gcode`, to something other than the presets in use).
+
+**Projects.** The app's own "Modified G-code" question trusts a list the file gives and skips published projects, so
+after an agent's `project_open` of a project the tool compares what the file brought with the user's own
+presets (`ProjectLoadGuard.hpp`). G-code that differs, or a plate's custom G-code, closes the project again and refuses
+the call with `untrusted_gcode` (details `settings`), unless the call passed `trust_embedded_gcode`, which is itself
+refused while the user does not allow G-code edits. Scripts, plug-ins and network settings the file brought are put
+back to the user's values (reply `reset`), and objects' settings of those kinds are removed (reply `stripped`), as
+they are from the objects of models it opens (G-code kept only while the user allows G-code edits).
+
+**Folders.** The functions that resolve a call's paths (`McpPaths.hpp`) refuse a file outside the folders agents may
+read, and an output outside those they may write, inside the app's data or resources folders, or through a symbolic
+or hard link; links are followed before folders are compared. The folders are `mcp_read_roots` and `mcp_write_roots`
+in OrcaSlicer.conf, `;`-separated, with no Preferences row, so no call can change them; `ORCA_MCP_ROOTS` adds folders
+to both for a run. The automation output folder is always both. Empty, reading is limited to the user's Documents,
+Downloads and Desktop and writing to the output folder: stricter than leaving them open, as the fork the gates come
+from did. `app_state.path_roots` lists the folders in force. The core's tests install no limits, so nothing is limited
+there.
+
 ## Lifecycle
 
 The endpoint opens at startup, before the first startup dialog, when `--mcp`, `--mcp-port` or the `mcp_enabled`

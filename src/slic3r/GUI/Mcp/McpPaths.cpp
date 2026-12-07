@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <ctime>
+#include <functional>
+#include <initializer_list>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -105,6 +107,76 @@ std::optional<fs::path> absolute(const std::string& path, std::string& err)
     return p.lexically_normal();
 }
 
+// The provider of the folders an agent may name (set_path_limits_provider()), set when the runtime starts and read by
+// the threads that run calls.
+std::mutex                                  g_limits_mutex;
+std::function<std::optional<PathLimits>()> g_limits_provider;
+
+// `path` with its links followed as far as it exists, the rest as written.
+fs::path real_path(const fs::path& path)
+{
+    boost::system::error_code ec;
+    const fs::path            real = fs::weakly_canonical(path, ec);
+    return ec ? path.lexically_normal() : real;
+}
+
+// Whether `path` is `folder` or inside it, as the file system compares names.
+bool inside(const fs::path& path, const fs::path& folder)
+{
+    const std::string p = path_compare_key(path), f = path_compare_key(folder);
+    if (f.empty() || p.size() < f.size() || p.compare(0, f.size(), f) != 0)
+        return false;
+    const auto separator = [](char c) { return c == '/' || c == '\\'; };
+    return p.size() == f.size() || separator(f.back()) || separator(p[f.size()]);
+}
+
+bool inside_any(const fs::path& path, const std::vector<fs::path>& folders)
+{
+    return std::any_of(folders.begin(), folders.end(), [&path](const fs::path& folder) { return inside(path, folder); });
+}
+
+std::string folder_list(const std::vector<fs::path>& folders)
+{
+    std::string out;
+    for (const fs::path& folder : folders)
+        if (!folder.empty())
+            out += (out.empty() ? "" : "; ") + path_to_utf8(folder);
+    return out;
+}
+
+const char* const kRootsHint = " Only the user adds folders: mcp_read_roots and mcp_write_roots in OrcaSlicer.conf (folders separated "
+                               "by ';'), or the ORCA_MCP_ROOTS environment variable when OrcaSlicer starts.";
+
+// Why an agent may not read `file` (`path` as the call gave it); empty when it may.
+std::string read_refusal(const fs::path& file, const std::string& path)
+{
+    const std::optional<PathLimits> limits = path_limits();
+    if (!limits || inside_any(real_path(file), limits->read))
+        return {};
+    return "path is outside the folders AI agents may read (" + folder_list(limits->read) + "): " + path + "." + kRootsHint;
+}
+
+// Why an agent may not write `target`, a file or with `is_dir` a folder files are saved in; empty when it may.
+std::string write_refusal(const fs::path& target, bool is_dir, const std::string& path)
+{
+    const std::optional<PathLimits> limits = path_limits();
+    if (!limits)
+        return {};
+    const fs::path folder = real_path(is_dir ? target : target.parent_path());
+    if (!inside_any(folder, limits->write))
+        return "path is outside the folders AI agents may write (" + folder_list(limits->write) + "): " + path + "." + kRootsHint;
+    if (!inside(folder, real_path(output_dir())) && inside_any(folder, limits->app_dirs))
+        return "path is inside OrcaSlicer's own folders, which AI agents may not write: " + path;
+    if (is_dir)
+        return {};
+    boost::system::error_code ec;
+    if (fs::is_symlink(fs::symlink_status(target, ec)))
+        return "path is a symbolic link, which AI agents may not write through: " + path;
+    if (fs::is_regular_file(target, ec) && fs::hard_link_count(target, ec) > 1 && !ec)
+        return "path is a hard link to another name of the file, which AI agents may not write through: " + path;
+    return {};
+}
+
 } // namespace
 
 std::optional<fs::path> resolve_input_path(const std::string& path, std::string& err)
@@ -117,6 +189,8 @@ std::optional<fs::path> resolve_input_path(const std::string& path, std::string&
         err = "file not found: " + path;
         return std::nullopt;
     }
+    if (err = read_refusal(*p, path); !err.empty())
+        return std::nullopt;
     return p;
 }
 
@@ -138,6 +212,8 @@ std::optional<fs::path> resolve_output_path(const std::string& path, bool overwr
         err = "file exists (pass overwrite: true to replace it): " + path;
         return std::nullopt;
     }
+    if (err = write_refusal(*p, false, path); !err.empty())
+        return std::nullopt;
     return p;
 }
 
@@ -151,6 +227,8 @@ std::optional<fs::path> resolve_output_dir(const std::string& path, std::string&
         err = "directory does not exist: " + path;
         return std::nullopt;
     }
+    if (err = write_refusal(*p, true, path); !err.empty())
+        return std::nullopt;
     return p;
 }
 
@@ -217,6 +295,32 @@ fs::path timestamped_path(const fs::path& dir, const std::string& kind, const st
         if (!taken(extension) && std::none_of(companions.begin(), companions.end(), taken))
             return dir / path_from_utf8(name + extension);
     }
+}
+
+void set_path_limits_provider(std::function<std::optional<PathLimits>()> provider)
+{
+    std::lock_guard<std::mutex> lock(g_limits_mutex);
+    g_limits_provider = std::move(provider);
+}
+
+std::optional<PathLimits> path_limits()
+{
+    std::function<std::optional<PathLimits>()> provider;
+    {
+        std::lock_guard<std::mutex> lock(g_limits_mutex);
+        provider = g_limits_provider;
+    }
+    std::optional<PathLimits> limits = provider ? provider() : std::nullopt;
+    if (!limits)
+        return std::nullopt;
+    const fs::path out = output_dir();
+    limits->read.push_back(out);
+    limits->write.push_back(out);
+    for (std::vector<fs::path>* list : {&limits->read, &limits->write, &limits->app_dirs})
+        for (fs::path& folder : *list)
+            if (!folder.empty())
+                folder = real_path(folder);
+    return limits;
 }
 
 }}} // namespace Slic3r::GUI::Mcp

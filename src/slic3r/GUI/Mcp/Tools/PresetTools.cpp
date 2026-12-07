@@ -7,6 +7,8 @@
 // from the presets' and the settings mode's menu items.
 
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
+#include "slic3r/GUI/Mcp/McpPaths.hpp"
+#include "slic3r/GUI/Mcp/McpSafety.hpp"
 #include "slic3r/GUI/Mcp/McpTargets.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/ActionRegistry.hpp"
@@ -418,6 +420,9 @@ std::vector<std::string> project_offered(const std::string& key)
 
 ToolResult set_project_values(const json& values_in, ToolContext& ctx, bool flushing)
 {
+    // The settings an agent may not write (McpSafety.hpp): none is a project option today, but the gate stands at every
+    // write.
+    check_config_writes(ctx, values_in);
     DynamicPrintConfig before;
     DynamicPrintConfig values; // checked, in the form project_settings() reads them
     // The matrix to write, given whole or as one entry of `basis`'s matrix.
@@ -1982,11 +1987,43 @@ std::pair<ConfigTarget, json> listed_settings(const json& args)
     return {std::move(t), std::move(process)};
 }
 
+// settings_list's contains, mode and scope: whether `key` is one of the settings they keep. `text` (lower case) is in
+// its key or label as written; `mode` (comSimple..comExpert, or -1 for any) shows it; `scope` (keys of a target or of a
+// plate, or null for any) takes it.
+bool setting_kept(const std::string& key, const std::string& text, int mode, const std::vector<std::string>* scope)
+{
+    const ConfigOptionDef* def = print_config_def.get(key);
+    if (def == nullptr)
+        return false;
+    if (mode >= 0 && int(def->mode) > mode)
+        return false;
+    if (scope != nullptr && std::find(scope->begin(), scope->end(), key) == scope->end())
+        return false;
+    return text.empty() || lower(key).find(text) != std::string::npos || lower(def->label).find(text) != std::string::npos ||
+           lower(def->full_label).find(text) != std::string::npos;
+}
+
 // settings_list: a type's settings, a preset's or those an object or a region takes. UI thread.
 json list_settings(const json& args)
 {
-    const auto [t, read] = listed_settings(args);
-    json out             = read_target(read, t, true);
+    auto [t, read] = listed_settings(args);
+    if (args.contains("contains") || args.contains("mode") || args.contains("scope")) {
+        const std::string text      = lower(arg_string(args, "contains"));
+        const std::string mode_name = arg_string(args, "mode");
+        const int         mode      = mode_name == "simple"   ? int(comSimple) :
+                                      mode_name == "advanced" ? int(comAdvanced) :
+                                      mode_name == "expert"   ? int(comExpert) :
+                                                                -1;
+        const std::string              scope_name = arg_string(args, "scope");
+        const std::vector<std::string> scope      = scope_name == "plate" ? plate_setting_keys() :
+                                                                            target_options(scope_name, wxGetApp().filaments_cnt());
+        t.options.erase(std::remove_if(t.options.begin(), t.options.end(),
+                                       [&](const std::string& key) {
+                                           return !setting_kept(key, text, mode, scope_name.empty() ? nullptr : &scope);
+                                       }),
+                        t.options.end());
+    }
+    json out = read_target(read, t, true);
     if (arg_string(args, "type") == "region")
         for (json& item : out["items"])
             if (item["key"] == "layer_height")
@@ -2305,6 +2342,96 @@ void register_preset_tools(CommandCatalog& catalog)
     remove.open_world = true;
     catalog.add(remove);
 
+    // The tab has no Rename: it is its Save under the new name, then its Delete of the old preset, each as the command
+    // that does it, so the slots, the physical printers and the cloud copy follow as they do there.
+    NativeCommand rename = mutate_tool(
+        "preset_rename", L("Rename a preset"),
+        "Rename a user preset or one inside the project: `preset_save` saves it under `new_name`, then `preset_delete` "
+        "deletes the old one, so the filament slots using it take the new name and its cloud copy is replaced. A preset "
+        "that is not selected is selected for it and the selection restored; a filament must be a slot's. Refused: system, "
+        "default and bundle presets, presets others inherit from, a name a preset of the type has, and while the preset "
+        "being edited of the type has unsaved changes. A step that fails ends it, saying which (`step`); a failed delete "
+        "leaves both presets. Reply: renamed {from, to}, selected.",
+        object_schema({{"type", enum_prop({"printer", "process", "filament"}, "Preset category.")},
+                       {"name", prop("string", "The preset's name as `preset_list` shows it.")},
+                       {"new_name", prop("string", "The new name.")}},
+                      {"type", "name", "new_name"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string  type_name = arg_string(args, "type");
+            const Preset::Type type      = preset_type(type_name);
+            const std::string  to        = arg_string(args, "new_name");
+            if (to.empty() || to.find_first_of("<>:\"/\\|?*\r\n") != std::string::npos)
+                throw ToolFailure("new_name must not be empty or hold any of < > : \" / \\ | ? * or a line break");
+            std::string from, previous;
+            int         slot = 0;
+            ctx.run_ui([&]() -> json {
+                ui_plater();
+                PresetCollection& presets = collection(type);
+                const Preset*     preset  = presets.find_preset(arg_string(args, "name"), false);
+                if (preset == nullptr)
+                    throw ToolFailure("No " + type_name + " preset \"" + arg_string(args, "name") + "\"", {{"code", "no_such_preset"}});
+                from = preset->name;
+                if (preset->is_system || preset->is_default || !(preset->is_user() || preset->is_project_embedded))
+                    throw ToolFailure("\"" + from + "\" is not a user preset: system, default and bundle presets keep their names",
+                                      {{"code", "not_user_preset"}});
+                json heirs = json::array();
+                for (const Preset& other : presets.get_presets())
+                    if (other.inherits() == from)
+                        heirs.push_back(other.name);
+                if (!heirs.empty())
+                    throw ToolFailure("\"" + from + "\" is inherited by other presets", {{"code", "preset_inherited"}, {"presets", heirs}});
+                if (to == from)
+                    throw ToolFailure("new_name is the preset's name");
+                if (presets.find_preset(to, false) != nullptr)
+                    throw ToolFailure("A " + type_name + " preset \"" + to + "\" exists already", {{"code", "name_taken"}});
+                if (presets.current_is_dirty())
+                    throw ToolFailure("The " + type_name + " preset being edited has unsaved changes: save them (preset_save) or "
+                                      "discard them (settings_set {reset_all: true}) first",
+                                      {{"code", "unsaved_changes"}});
+                previous = presets.get_selected_preset_name();
+                if (type == Preset::TYPE_FILAMENT) {
+                    const json slots = filament_slots(from);
+                    if (!slots.is_array() || slots.empty())
+                        throw ToolFailure("\"" + from + "\" is no filament slot's; preset_select {type: \"filament\", filament_slot} "
+                                          "gives it one first",
+                                          {{"code", "not_in_slot"}});
+                    slot = slots.front().get<int>();
+                }
+                return json();
+            });
+            // Each step as its command; the first that fails ends the rename.
+            const auto step = [&ctx](const char* name, const char* tool, const json& step_args) {
+                ToolResult result = ctx.call_child(tool, step_args);
+                if (result.is_error) {
+                    json details = result.data.is_object() ? result.data : json::object();
+                    details["step"] = name;
+                    throw ToolFailure("preset_rename stopped at its " + std::string(name) + ": " + result.message, std::move(details));
+                }
+            };
+            const bool selected = type == Preset::TYPE_FILAMENT || previous == from;
+            if (!selected)
+                step("select", "preset_select", {{"type", type_name}, {"name", from}});
+            json save{{"type", type_name}, {"name", to}};
+            if (slot > 0)
+                save["filament_slot"] = slot;
+            step("save", "preset_save", save);
+            // preset_delete deletes a printer only while it is selected.
+            if (type == Preset::TYPE_PRINTER)
+                step("select", "preset_select", {{"type", type_name}, {"name", from}});
+            step("delete", "preset_delete", {{"type", type_name}, {"name", from}});
+            const std::string keep = previous == from ? to : previous;
+            if (type != Preset::TYPE_FILAMENT &&
+                ctx.run_ui([type] { return json(collection(type).get_selected_preset_name()); }).get<std::string>() != keep)
+                step("restore", "preset_select", {{"type", type_name}, {"name", keep}});
+            return ToolResult::ok(ctx.run_ui([&]() -> json {
+                return {{"renamed", {{"from", from}, {"to", to}}}, {"type", type_name},
+                        {"selected", collection(type).get_selected_preset_name()}};
+            }));
+        });
+    // The new preset holds what the old one held, so nothing a person made is lost; its cloud copy is replaced.
+    rename.open_world = true;
+    catalog.add(rename);
+
     catalog.add(inspect_tool(
         "settings_list", L("List settings"),
         "All the settings of a type in one reply, each item with its `value` as OrcaSlicer writes it, and without `meta` unless "
@@ -2315,7 +2442,10 @@ void register_preset_tools(CommandCatalog& catalog)
         "taking it; in both, each with the process preset's value, which an object or a region prints with unless it "
         "sets its own. With `where`, the settings of one settings page or \"Page > Group\", as `settings_list_pages` lists them "
         "(an unknown one is refused with the list of them). Items with `meta`, which `where` gives them, come 100 a page. "
-        "`settings_get` reads settings by key, and what an object, a part or a height range overrides.",
+        "`settings_get` reads settings by key, and what an object, a part or a height range overrides. Fewer: `contains` "
+        "keeps the settings whose key or label holds its text as written, in any case, `mode` those the Simple, Advanced or "
+        "Expert view shows, `scope` those an object, a part, a height range or a plate can set on its own (`settings_set` "
+        "target, `plate_set_settings`).",
         object_schema({{"type", enum_prop({"process", "printer", "filament", "object", "region"},
                                           "Which settings: a preset's, or those an object or a region takes.")},
                        {"where", prop("string", "A settings page, or \"Page > Group\" as `meta.where` gives it, e.g. "
@@ -2328,7 +2458,11 @@ void register_preset_tools(CommandCatalog& catalog)
                        {"include_meta", prop("boolean", "Include labels, types and ranges. Default false, true with where.")},
                        {"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 500},
                                   {"description", "Default: all of them, or 100 with meta."}}},
-                       {"offset", {{"type", "integer"}, {"minimum", 0}}}},
+                       {"offset", {{"type", "integer"}, {"minimum", 0}}},
+                       {"contains", prop("string", "Text a setting's key or label holds, in any case, e.g. \"seam\".")},
+                       {"mode", enum_prop({"simple", "advanced", "expert"}, "Only the settings this view of the settings shows.")},
+                       {"scope", enum_prop({"object", "part", "height_range", "plate"},
+                                           "Only the settings this can set on its own.")}},
                       {"type"}),
         [](const json& args, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([&] {
@@ -2458,6 +2592,8 @@ void register_preset_tools(CommandCatalog& catalog)
             const bool reset_all = arg_bool(args, "reset_all", false);
             if (values_in.empty() && !reset_all)
                 throw ToolFailure("values must be a non-empty object {key: value}, unless reset_all is true");
+            // The settings an agent may not write (McpSafety.hpp).
+            check_config_writes(ctx, values_in);
             if (args.contains("reset_to") && std::none_of(values_in.begin(), values_in.end(), [](const json& v) { return v.is_null(); }))
                 throw ToolFailure("reset_to applies to the keys given as null");
             json result = ctx.run_ui([&]() -> json {
@@ -2620,6 +2756,18 @@ void register_preset_tools(CommandCatalog& catalog)
                                             " without a dialog, " + imported)}),
                     [](const json& args) { return MenuItems::import_configs(args); }));
     import_configs.input_schema = with_silent(std::move(import_configs.input_schema), person_forms(import_configs));
+    // An agent's import is refused for a file that sets what the agent may not write itself (McpSafety.hpp).
+    import_configs.run = [run = std::move(import_configs.run)](const json& args, ToolContext& ctx) {
+        if (!ctx.person() && args.contains("path") && args["path"].is_string()) {
+            std::string err;
+            if (const auto path = resolve_input_path(args["path"].get<std::string>(), err))
+                ctx.run_ui([&]() -> json {
+                    check_preset_file(ctx, path_to_utf8(*path));
+                    return json();
+                });
+        }
+        return run(args, ctx);
+    };
     catalog.add(std::move(import_configs));
 
     // Ruling 16: the dialog opens on every call, and the caller answers it.

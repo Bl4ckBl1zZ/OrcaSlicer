@@ -1149,8 +1149,10 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
     auto checkbox = new ::CheckBox(m_parent);
     checkbox->SetValue(app_config->get_bool(param));
     checkbox->SetToolTip(tip);
-    // What AI agents may do with printers is the person's alone: those checkboxes are out of reach of automation.
-    checkbox->SetName(param.rfind("mcp_printer_", 0) == 0 ? wxString(Mcp::kHiddenFromAutomation) : wxString(param));
+    // What AI agents may do with printers and with G-code is the person's alone: those checkboxes are out of reach of
+    // automation.
+    const bool person_only = param.rfind("mcp_printer_", 0) == 0 || param == "mcp_allow_gcode_edit";
+    checkbox->SetName(person_only ? wxString(Mcp::kHiddenFromAutomation) : wxString(param));
 
     if (param == "sync_user_preset") { m_sync_user_preset_checkbox = checkbox; }
     if (param == SETTING_OPENGL_SKIP_IDENTICAL_FRAMES) { m_skip_identical_frames_checkbox = checkbox; }

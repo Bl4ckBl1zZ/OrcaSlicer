@@ -87,7 +87,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Snapshot of OrcaSlicer. Call it first and whenever you are unsure what the app is doing. The app: version, platform and display backend, whether it is ready, the main window, the displays (each one's work area x, y, width and height, as `window_set` takes positions, its scale and whether it is primary), the MCP endpoint (mcp), python (available: Python runs in this build; `scripts_unrestricted`: a script's own file, network, process and thread access is not held to OrcaSlicer's folders, which only a person turns on, in Preferences > AI features > Python scripts or for one run with --unrestricted-scripts), `design_tab` (the Design tab is on, and `tool_call` runs its commands, `tool_list`'s group Design) and, when they do not run, `cad_note`, how a person turns the CAD feature on; account (`signed_in` to the Orca cloud, `bambu_signed_in` to Bambu Lab's), `network_plugin` (installed, loaded, version, error: the Bambu network plug-in as the app found it) and `config_folder` (presets, app configuration and logs). The view outside the Design tab (view: `sidebar_collapsed`, `sidebar_width`, `legend_collapsed`, `gcode_window`, projection, section and the display switches labels, overhangs, outline, wireframe, gridlines, axes and navigator, under the names `view_set` takes them). The project: current tab and mode, printer technology, name, path and unsaved changes, selected printer/process/filament presets, plates (count, current), object count, the selection (objects, the instances `[[object, instance]]` they are selected in and, when parts rather than whole instances are selected, parts `[[object, part]]`, in the indices `object_select` takes; `wipe_tower` when a prime tower is selected; canvas is the 3D view it belongs to), slicing state, the Preview's view type, time mode and layer range (1-based, with their Z), and the camera of the 3D view shown (camera: type, `look_at`, position, zoom, `click_px_per_mm`, elevation and azimuth, as `view_set` replies with it). What is going on: open modal dialogs, each with its title, buttons (`enabled: false` when disabled) and a message that reads it as shown: its text and its controls row by row, fields `[value]`, choices [value ▾], checkboxes `[x]` / [ ] / [-], radio and selector options (*) / ( ), list rows \"- row | cells\", secrets [******], \" (disabled)\" after a disabled control; menus closed unseen (a menu a call opened that no reply listed), `dialog_auto_answer` rules in force, notifications, print host uploads (state, progress, error), the open gizmo, running jobs and a running recording.",
+   "description": "Snapshot of OrcaSlicer. Call it first and whenever you are unsure what the app is doing. The app: version, platform and display backend, whether it is ready, the main window, the displays (each one's work area x, y, width and height, as `window_set` takes positions, its scale and whether it is primary), the MCP endpoint (mcp), python (available: Python runs in this build; `scripts_unrestricted`: a script's own file, network, process and thread access is not held to OrcaSlicer's folders, which only a person turns on, in Preferences > AI features > Python scripts or for one run with --unrestricted-scripts), `design_tab` (the Design tab is on, and `tool_call` runs its commands, `tool_list`'s group Design) and, when they do not run, `cad_note`, how a person turns the CAD feature on; account (`signed_in` to the Orca cloud, `bambu_signed_in` to Bambu Lab's), `network_plugin` (installed, loaded, version, error: the Bambu network plug-in as the app found it) and `config_folder` (presets, app configuration and logs). The view outside the Design tab (view: `sidebar_collapsed`, `sidebar_width`, `legend_collapsed`, `gcode_window`, projection, section and the display switches labels, overhangs, outline, wireframe, gridlines, axes and navigator, under the names `view_set` takes them). The project: current tab and mode, printer technology, name, path and unsaved changes, selected printer/process/filament presets, plates (count, current), object count, the selection (objects, the instances `[[object, instance]]` they are selected in and, when parts rather than whole instances are selected, parts `[[object, part]]`, in the indices `object_select` takes; `wipe_tower` when a prime tower is selected; canvas is the 3D view it belongs to), slicing state, the Preview's view type, time mode and layer range (1-based, with their Z), and the camera of the 3D view shown (camera: type, `look_at`, position, zoom, `click_px_per_mm`, elevation and azimuth, as `view_set` replies with it). What is going on: open modal dialogs, each with its title, buttons (`enabled: false` when disabled) and a message that reads it as shown: its text and its controls row by row, fields `[value]`, choices [value ▾], checkboxes `[x]` / [ ] / [-], radio and selector options (*) / ( ), list rows \"- row | cells\", secrets [******], \" (disabled)\" after a disabled control; menus closed unseen (a menu a call opened that no reply listed), `dialog_auto_answer` rules in force, notifications, print host uploads (state, progress, error), the open gizmo, running jobs and a running recording. The project's history: undo and redo, the names of the entries `undo` and `redo` would take back and put back, nearest first (at most 200 each). `path_roots`: the folders file arguments may name, read and write (docs/HLSD/mcp-server.md, Safety gates), null when nothing is limited.",
    "destructive": false,
    "group": "The app",
    "guard": "inspect",
@@ -344,6 +344,12 @@
        "project"
       ],
       "type": "string"
+     },
+     "steps": {
+      "description": "How many entries to take back or put back, one after another (default 1). The reply names the project's entries in `undone` or `redone`; when fewer could be, it says so in `note`.",
+      "maximum": 50,
+      "minimum": 1,
+      "type": "integer"
      }
     },
     "type": "object"
@@ -454,6 +460,12 @@
        "project"
       ],
       "type": "string"
+     },
+     "steps": {
+      "description": "How many entries to take back or put back, one after another (default 1). The reply names the project's entries in `undone` or `redone`; when fewer could be, it says so in `note`.",
+      "maximum": 50,
+      "minimum": 1,
+      "type": "integer"
      }
     },
     "type": "object"
@@ -763,7 +775,7 @@
     }
    ],
    "completion": "immediate",
-   "description": "Open a project (.3mf) by absolute path, without a file dialog, replacing the current project, with the settings it was saved with whatever the Preferences' Load behavior says; when the current project has unsaved changes that fails, changing nothing, unless `discard_changes`. A G-code file replaces the project too, to show its toolpaths: with unsaved changes the app asks first (`blocked_by_dialog`), whatever `discard_changes` says. `project_import` adds models, or a project's objects alone, to the current project. Called with no arguments it is Load Project: the Open dialog asks for the file (`blocked_by_dialog`), after asking about the unsaved changes. Reply: opened (project or gcode), and objects, names and plates for a project, path for a G-code.",
+   "description": "Open a project (.3mf) by absolute path, without a file dialog, replacing the current project, with the settings it was saved with whatever the Preferences' Load behavior says; when the current project has unsaved changes that fails, changing nothing, unless `discard_changes`. A G-code file replaces the project too, to show its toolpaths: with unsaved changes the app asks first (`blocked_by_dialog`), whatever `discard_changes` says. `project_import` adds models, or a project's objects alone, to the current project. Called with no arguments it is Load Project: the Open dialog asks for the file (`blocked_by_dialog`), after asking about the unsaved changes. Reply: opened (project or gcode), and objects, names and plates for a project, path for a G-code.\nAn agent's call checks what a project brought (docs/HLSD/mcp-server.md, Safety gates): G-code text in its presets or project settings that differs from the user's presets, or custom G-code on its plates, closes it again and is refused (`untrusted_gcode`, details `settings`) unless `trust_embedded_gcode`; post-processing scripts, plug-ins and the print host's settings are put back to the user's (reply `reset`), and the objects' own such settings removed (`stripped`).",
    "destructive": false,
    "group": "The project",
    "guard": "mutate",
@@ -788,6 +800,10 @@
       "enum": [
        true
       ],
+      "type": "boolean"
+     },
+     "trust_embedded_gcode": {
+      "description": "Keep the G-code the project brought. Refused (`forbidden_key`) unless the user allows AI agents to edit G-code.",
       "type": "boolean"
      }
     },
@@ -1117,7 +1133,7 @@
     }
    ],
    "completion": "immediate",
-   "description": "Write the project to a file without a dialog. gcode: the plate's G-code (slice first; it is written in the background, and the call returns once it is). `sliced_3mf`: the sliced plate, or all plates, as .gcode.3mf (slice first: a plate that is not sliced is written without G-code). 3mf: the model without slicing data. stl and drc (Draco): the objects as one file, or with `per_object` each in a file of its own, named after it, into the folder path names; every object of every plate, or those objects names. `toolpaths_obj`: the toolpaths the Preview shows, as an OBJ, refused while it shows none (slice the plate and show the Preview first). Without format, the path's extension (.gcode, .gcode.3mf, .3mf, .stl, .drc, .obj) says which. Called with exactly the arguments of one of the File > Export menu items (format alone, `sliced_3mf` with plates \"all\", stl or drc with `per_object`), it asks for the file or folder in the dialog that item opens (`blocked_by_dialog`). A file per object of a project with no objects, and the toolpaths while the Preview shows none, are refused in either form. Reply: path and bytes; for gcode, path and export (ok, or superseded with a note when the project changed while it was written); for `per_object`, path and files (each file written); for stl and drc, objects (those written).",
+   "description": "Write the project to a file without a dialog. gcode: the plate's G-code (slice first; it is written in the background, and the call returns once it is). `sliced_3mf`: the sliced plate, or all plates, as .gcode.3mf (slice first: a plate that is not sliced is written without G-code). 3mf: the model without slicing data. stl and drc (Draco): the objects as one file, or with `per_object` each in a file of its own, named after it, into the folder path names; every object of every plate, or those objects names. `toolpaths_obj`: the toolpaths the Preview shows, as an OBJ, refused while it shows none (slice the plate and show the Preview first). obj: the objects' meshes as placed, every instance, as one OBJ, as stl writes them (named by format only: a .obj path alone is `toolpaths_obj`). Without format, the path's extension (.gcode, .gcode.3mf, .3mf, .stl, .drc, .obj) says which. Called with exactly the arguments of one of the File > Export menu items (format alone, `sliced_3mf` with plates \"all\", stl or drc with `per_object`), it asks for the file or folder in the dialog that item opens (`blocked_by_dialog`). A file per object of a project with no objects, and the toolpaths while the Preview shows none, are refused in either form. Reply: path and bytes; for gcode, path and export (ok, or superseded with a note when the project changed while it was written); for `per_object`, path and files (each file written); for stl, drc and obj, objects (those written). gcode with `header` adds header (the file's statistics comments: times, filament, cost, layers) and summary (the plate's statistics, as `plate_slice` reports them).",
    "destructive": false,
    "group": "The project",
    "guard": "mutate",
@@ -1170,9 +1186,14 @@
        "3mf",
        "stl",
        "drc",
-       "toolpaths_obj"
+       "toolpaths_obj",
+       "obj"
       ],
       "type": "string"
+     },
+     "header": {
+      "description": "gcode: add the file's statistics comments and the plate's statistics to the reply.",
+      "type": "boolean"
      },
      "object_ids": {
       "description": "The objects' ids in `object_list`.",
@@ -6217,7 +6238,50 @@
   },
   {
    "completion": "immediate",
-   "description": "All the settings of a type in one reply, each item with its `value` as OrcaSlicer writes it, and without `meta` unless `include_meta`. `process`, `printer` and `filament`: the preset being edited, or with `preset` a saved one, or with `filament_slot` a slot's. `object`: the process settings an object or an assembly takes; `region`: those a part, a modifier or a height range takes, whose `layer_height` item has targets [\"height_range\"], a height range alone taking it; in both, each with the process preset's value, which an object or a region prints with unless it sets its own. With `where`, the settings of one settings page or \"Page > Group\", as `settings_list_pages` lists them (an unknown one is refused with the list of them). Items with `meta`, which `where` gives them, come 100 a page. `settings_get` reads settings by key, and what an object, a part or a height range overrides.",
+   "description": "Rename a user preset or one inside the project: `preset_save` saves it under `new_name`, then `preset_delete` deletes the old one, so the filament slots using it take the new name and its cloud copy is replaced. A preset that is not selected is selected for it and the selection restored; a filament must be a slot's. Refused: system, default and bundle presets, presets others inherit from, a name a preset of the type has, and while the preset being edited of the type has unsaved changes. A step that fails ends it, saying which (`step`); a failed delete leaves both presets. Reply: renamed {from, to}, selected.",
+   "destructive": false,
+   "group": "Presets and settings",
+   "guard": "mutate",
+   "has_own_action": false,
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "description": "The preset's name as `preset_list` shows it.",
+      "type": "string"
+     },
+     "new_name": {
+      "description": "The new name.",
+      "type": "string"
+     },
+     "type": {
+      "description": "Preset category.",
+      "enum": [
+       "printer",
+       "process",
+       "filament"
+      ],
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "name",
+     "new_name"
+    ],
+    "type": "object"
+   },
+   "key": "preset_rename",
+   "listed": true,
+   "open_world": true,
+   "operations": [],
+   "read_only": false,
+   "title": "Rename a preset"
+  },
+  {
+   "completion": "immediate",
+   "description": "All the settings of a type in one reply, each item with its `value` as OrcaSlicer writes it, and without `meta` unless `include_meta`. `process`, `printer` and `filament`: the preset being edited, or with `preset` a saved one, or with `filament_slot` a slot's. `object`: the process settings an object or an assembly takes; `region`: those a part, a modifier or a height range takes, whose `layer_height` item has targets [\"height_range\"], a height range alone taking it; in both, each with the process preset's value, which an object or a region prints with unless it sets its own. With `where`, the settings of one settings page or \"Page > Group\", as `settings_list_pages` lists them (an unknown one is refused with the list of them). Items with `meta`, which `where` gives them, come 100 a page. `settings_get` reads settings by key, and what an object, a part or a height range overrides. Fewer: `contains` keeps the settings whose key or label holds its text as written, in any case, `mode` those the Simple, Advanced or Expert view shows, `scope` those an object, a part, a height range or a plate can set on its own (`settings_set` target, `plate_set_settings`).",
    "destructive": false,
    "group": "Presets and settings",
    "guard": "inspect",
@@ -6226,6 +6290,10 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "contains": {
+      "description": "Text a setting's key or label holds, in any case, e.g. \"seam\".",
+      "type": "string"
+     },
      "filament_slot": {
       "description": "Type filament: the slot whose preset is read, 1-based (default 1), with its unsaved changes when the filament tab is editing it.",
       "minimum": 1,
@@ -6241,12 +6309,31 @@
       "minimum": 1,
       "type": "integer"
      },
+     "mode": {
+      "description": "Only the settings this view of the settings shows.",
+      "enum": [
+       "simple",
+       "advanced",
+       "expert"
+      ],
+      "type": "string"
+     },
      "offset": {
       "minimum": 0,
       "type": "integer"
      },
      "preset": {
       "description": "Read this saved preset (a name from `preset_list`) instead of the one being edited: of the type, or for object and region a process preset.",
+      "type": "string"
+     },
+     "scope": {
+      "description": "Only the settings this can set on its own.",
+      "enum": [
+       "object",
+       "part",
+       "height_range",
+       "plate"
+      ],
       "type": "string"
      },
      "type": {
@@ -6761,7 +6848,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Read the filament list as the sidebar shows it. filaments has a row per slot in config order, the physical filaments first, then the mixed ones: `filament_slot` (1-based), mixed, colour (#RRGGBB) and, for a physical filament, preset and type; for a mixed filament, components (the physical slots it mixes, 1-based, 0 for one deleted), ratios (whole percentages, as `filament_add_mixed` takes them), gradient (null, or `{bottom, top: the components that lead at the bottom and at the top, per_part, curve: linear or custom}`) and broken (a component deleted or of another filament type: the sidebar marks it, slicing an object on it is refused, and `filament_edit_mixed` repairs it). Then the flushing the list's Flushing volumes and Purge mode buttons set: `flush_multiplier` (one per nozzle), `flush_volumes_matrix` (per nozzle, slots x slots from row to column in config order over every slot, before the multiplier: the dialog shows each entry multiplied by its nozzle's multiplier, and the G-code purges that product) and `prime_volume_mode`, with `prime_volume_modes` where the printer offers a choice. The printer keeps all of it across new projects and restarts; a saved project keeps its own.",
+   "description": "Read the filament list as the sidebar shows it. filaments has a row per slot in config order, the physical filaments first, then the mixed ones: `filament_slot` (1-based), mixed, colour (#RRGGBB) and, for a physical filament, preset and type; for a mixed filament, components (the physical slots it mixes, 1-based, 0 for one deleted), ratios (whole percentages, as `filament_add_mixed` takes them), gradient (null, or `{bottom, top: the components that lead at the bottom and at the top, per_part, curve: linear or custom}`) and broken (a component deleted or of another filament type: the sidebar marks it, slicing an object on it is refused, and `filament_edit_mixed` repairs it). Then the flushing the list's Flushing volumes and Purge mode buttons set: `flush_multiplier` (one per nozzle), `flush_volumes_matrix` (per nozzle, slots x slots from row to column in config order over every slot, before the multiplier: the dialog shows each entry multiplied by its nozzle's multiplier, and the G-code purges that product) and `prime_volume_mode`, with `prime_volume_modes` where the printer offers a choice. The printer keeps all of it across new projects and restarts; a saved project keeps its own. With `used_by`, each physical filament's row says what prints with it: `used_by` {objects (whose own filament it is, with a part that takes the object's), parts (parts and modifiers set to it), `layer_ranges` (with `z_min` and `z_max`), paint (parts painted with it)}, each by index and id.",
    "destructive": false,
    "group": "Filaments",
    "guard": "inspect",
@@ -6769,7 +6856,12 @@
    "idempotent": true,
    "input_schema": {
     "additionalProperties": false,
-    "properties": {},
+    "properties": {
+     "used_by": {
+      "description": "Add what prints with each physical filament.",
+      "type": "boolean"
+     }
+    },
     "type": "object"
    },
    "key": "filament_list",
@@ -6782,7 +6874,7 @@
   {
    "action_group": "Filament",
    "completion": "immediate",
-   "description": "Add a filament slot, as the + button above the filament list does. It takes the next colour and the last slot's preset (change them with `filament_set_colour` and `preset_select` `filament_slot`). It goes after the physical slots: mixed filaments move up by one, and objects on them follow. The slots are independent of the printer's extruders, so a toolchanger adds one too. Reply: `filament_slot` (the new slot) and `filament_slots` (how many the project has).",
+   "description": "Add a filament slot, as the + button above the filament list does. It takes the next colour and the last slot's preset (change them with `filament_set_colour` and `preset_select` `filament_slot`). It goes after the physical slots: mixed filaments move up by one, and objects on them follow. The slots are independent of the printer's extruders, so a toolchanger adds one too. With `preset` and `colour` the new slot takes them, as `preset_select` and `filament_set_colour` give them; the slot stays added when either is refused. Reply: `filament_slot` (the new slot) and `filament_slots` (how many the project has), and the slot's preset and colour where given.",
    "destructive": false,
    "group": "Filaments",
    "guard": "mutate",
@@ -6791,7 +6883,16 @@
    "idempotent": false,
    "input_schema": {
     "additionalProperties": false,
-    "properties": {},
+    "properties": {
+     "colour": {
+      "description": "The new slot's colour, #RRGGBB.",
+      "type": "string"
+     },
+     "preset": {
+      "description": "The new slot's filament preset, as `preset_select` takes its name.",
+      "type": "string"
+     }
+    },
     "type": "object"
    },
    "key": "filament_add",
@@ -7029,7 +7130,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Change the flushing the filament list's Flushing volumes and Purge mode buttons set, as their dialogs' OK does, any of: `flush_multiplier` (one per nozzle, or one value for all, within the Flushing volumes dialog's range), `flush_volumes_matrix` (per nozzle, slots x slots from row to column in config order over every slot, before the multiplier; whole, or one entry as `{index, value}`; a mixed filament's entries, which are never flushed, must be given as they are) and `prime_volume_mode` (one of `filament_list`'s `prime_volume_modes`). A colour change (`filament_set_colour`) can recalculate the matrix, so set it after the colours. Values are checked before anything changes. Reply: applied and changed.",
+   "description": "Change the flushing the filament list's Flushing volumes and Purge mode buttons set, as their dialogs' OK does, any of: `flush_multiplier` (one per nozzle, or one value for all, within the Flushing volumes dialog's range), `flush_volumes_matrix` (per nozzle, slots x slots from row to column in config order over every slot, before the multiplier; whole, or one entry as `{index, value}`; a mixed filament's entries, which are never flushed, must be given as they are) and `prime_volume_mode` (one of `filament_list`'s `prime_volume_modes`). A colour change (`filament_set_colour`) can recalculate the matrix, so set it after the colours. With `auto`, the matrix is recalculated from the filaments' colours and properties first, as the Flushing volumes dialog's Auto-calculate does, and the values given apply after it. Values are checked before anything changes. Reply: applied and changed, and `flush_volumes_matrix` afterwards with `auto`.",
    "destructive": false,
    "group": "Filaments",
    "guard": "mutate",
@@ -7038,6 +7139,10 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "auto": {
+      "description": "Recalculate the whole matrix first, for every nozzle, as Auto-calculate does.",
+      "type": "boolean"
+     },
      "flush_multiplier": {
       "description": "One value, or one per nozzle.",
       "type": [
@@ -7590,21 +7695,11 @@
     {
      "calls": [
       {
-       "args": {
-        "type": "printer",
-        "values": {
-         "host_type": "octoprint",
-         "print_host": "192.168.1.20"
-        }
-       },
-       "tool": "settings_set"
-      },
-      {
        "args": {},
        "tool": "printer_test_host"
       }
      ],
-     "title": "Check the print host after setting its address"
+     "title": "Check the print host the user set in the printer's connection dialog"
     }
    ],
    "group": "Printers and prints",
