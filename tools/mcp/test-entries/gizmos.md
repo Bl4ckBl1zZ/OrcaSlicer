@@ -10,7 +10,8 @@ The design of this area's sweep tests. The rules every entry follows and the gra
 icons, fields, combos, buttons and links in their panels, and clicks and strokes at points of the model. And through
 the commands that open a gizmo on a named target, and the ones among them that do the gizmo's job from arguments with
 no gizmo: `object_paint`, `object_measure`, `object_simplify`, `part_boolean`, `object_cut`, `object_lay_on_face`,
-`object_set_brim_ears`, and `object` and `type` of `object_add_text` and `object_add_svg`. A call that names only its
+`object_set_brim_ears`, and `object` and `type` of `object_add_text` and `object_add_svg`, with `object_paint_stats`
+reading back what `object_paint`'s rule form paints. A call that names only its
 target opens the gizmo on it, and the same call again leaves it open; a call with an acting argument closes the open
 gizmo first and leaves the model as the gizmo's own button would; each refusal is asserted by its code, with the
 model read back as it was. Each gizmo's or call's work is read back from the model it leaves (placements, painted
@@ -551,6 +552,43 @@ negative text and the SVG parts there stand for the text part, the negative text
 | 9 | `object_add_svg {type: "modifier", path: star.svg}`, the same selection | as after 4 | refused `one_object_only`; as in 8 |
 | 10 | `object_select {parts: [[0, 3]]}`, A's negative part alone, then `object_add_svg {type: "modifier", path: star.svg}` | as after 4 · modifier star.svg | two objects: the SVG is A's. As a person does it: a part's menu offers no text or SVG, and a right click on A's row, whose menu offers them by type, selects A whole first; Add Modifier>Text there makes a modifier of A. So `type` alone selects the selected object whole first, as a call that names it does. (The action without `type`, the Speed Dial's, makes a new object here, since a text or SVG lands on a selected solid part, `find_closest()` in `EmbossJob.cpp`.) `gizmo()` SVG |
 
+**Scenario: painting by rule**
+
+A 20 mm cube A at (100, 100), from (90, 90, 0) to (110, 110, 20), 12 triangles, 2400 mm² of surface; two filament
+slots (`filament_delete` until refused, then `add_slot()` with `SLOT_COLOURS[1]`); nothing selected; `enable_support`
+of the process "0", which the baseline's Klipper process gives. Part 0's `painted` is written as in painting and
+texture layers. `stats(type)` is `object_paint_stats {objects: [0], type}`'s part 0 `channels.<type>.states`, each
+state as `area_mm2 (fraction)`, with `box` where a row gives it; areas the app cuts (precise mode) are checked to
+1 mm², the others exactly. The rows that paint are worked out from the cube's faces: the bottom is two triangles of
+400 mm², and a box over z 10 to 25 holds the top and the upper half of each side, 400 + 4 × 200 = 1200 mm².
+
+| # | Step | Painted after | Also checked |
+|---|---|---|---|
+| 0 | start | no `painted` | `stats("supports")` none 2400 (1); `slots()` "0,0"; `gizmo()` none |
+| 1 | `object_paint {object: 0, type: "supports", state: "enforce", mode: "facets", selector: {normal: {direction: [0, 0, -1], max_angle_deg: 10}}}` | supports 2/0 | reply `changed` true, `facets_selected` 2, `triangles_added` 0, `area_mm2.after` {enforce 400, none 2000}, `warnings` has one naming `enable_support`; `gizmo()` none; `selected()` empty; undo steps ["Paint-on supports editing"] |
+| 2 | `object_paint_stats {objects: [0], type: "supports"}` | as after 1 | `stats("supports")` enforce 400 (0.166667) `box` (90, 90, 0)–(110, 110, 0), none 2000 (0.833333); part 0's `facets` 12, `surface_mm2` 2400 |
+| 3 | `undo` | no `painted` | |
+| 4 | `redo` | supports 2/0 | |
+| 5 | `object_paint {object: 0, type: "supports", state: "block", selector: {box: {min: [85, 85, 10], max: [115, 115, 25]}}, dry_run: true}` | as after 4 | reply `changed` false, `dry_run` true, `would_change` true, `area_mm2.after` block 1200; no undo step |
+| 6 | the same call without `dry_run` | supports 2/>0 | `stats("supports")` enforce 400, block 1200 `box` (90, 90, 10)–(110, 110, 20), none 800; undo steps ["Paint-on supports editing"] |
+| 7 | `object_paint {object: 0, type: "supports"}`, then `object_paint {object: 0, type: "supports", action: "clear"}` | no `painted` | after the first, `gizmo()` FdmSupports; after the second, `gizmo()` none: the call closed it before painting, and the gizmo, holding row 6's paint, did not write it back; undo steps ["Leaving Paint-on supports", "Paint-on supports editing"] |
+| 8 | `object_paint {object: 0, type: "color", state: "filament_2", mode: "facets", selector: {all: true}}` | mmu {2: 12} | `stats("color")` filament_2 2400 (1) |
+| 9 | `settings_set {target: "object", object: 0, values: {fuzzy_skin: "disabled_fuzzy"}}`, then `object_paint {object: 0, type: "fuzzy_skin", state: "fuzzy", mode: "facets", selector: {z_range: {min: 19, max: 21}}}` | mmu {2: 12}, fuzzy 2 | reply `warnings` has one naming `disabled_fuzzy` |
+| 10 | `project_save` to a new file, `project_new {discard_changes: true}`, `project_open` of the file | as after 9 | `stats("color")` as after 8: the rule's paint is the gizmos', which the project keeps |
+
+Refused, each on the model row 10 leaves: after each the model is as after 10, `gizmo()` is none and the step took no
+undo step.
+
+| # | Step | Refused |
+|---|---|---|
+| 11 | `object_paint {object: 0, type: "supports", selector: {all: true}}` | `invalid_argument`: set needs state |
+| 12 | `object_paint {object: 0, type: "supports", state: "fuzzy", selector: {all: true}}` | `invalid_argument`: supports take enforce, block or none |
+| 13 | `object_paint {object: 0, type: "color", state: "filament_3", selector: {all: true}}` | `invalid_argument`: two slots |
+| 14 | `object_paint {object: 0, type: "supports", action: "clear", selector: {all: true}}` | `invalid_argument` |
+| 15 | `object_paint {object: 0, type: "supports", state: "enforce", selector: {sphere: {center: [100, 100]}}}` | `invalid_argument`, its words naming `selector.sphere` |
+| 16 | `object_paint {object: 0, type: "supports", part: 0}` | `invalid_argument`: the gizmo form opens on an instance |
+| 17 | `object_paint {object: 0, part: 1, type: "supports", state: "enforce", selector: {all: true}}` | refused by the target check: A has one part |
+
 **To settle in review:**
 - Mesh Boolean moves its result (step 2 of its scenario): a bug in the app's own code, which is on `main`, left as
   it is and a bug for a fix of its own. `GLGizmoMeshBoolean::generate_new_volume` builds the union in the object's
@@ -597,6 +635,10 @@ negative text and the SVG parts there stand for the text part, the negative text
 
 **Not checked:**
 - How gizmos draw: no screenshot is taken or compared.
+- Painting by rule's other selectors, seeds and `only_where`, the coarsening and `too_fine`, and the regions and
+  facet ids `object_paint_stats` gives: the selector parser and `FacetPaint` are pure functions of the mesh, which
+  unit cases check without the app (`tests/libslic3r/test_facet_paint.cpp`). Pixel seeds and `camera_moved`, which
+  follow the window and the camera, and an object with two instances, whose warning only names the count.
 - Other window sizes: the test runs at the baseline's 1600 × 900. An ImGui panel or a notification over a model
   point or an item is refused, which `tests/slic3rutils/test_mcp_results.cpp` checks without the app ("a click goes
   to the frontmost ImGui window", "what covers a click is named"), with the surface check's cases in
