@@ -620,6 +620,41 @@ as step 4 sets it. The object has one part throughout; `names()` is `[painted.st
 | 4 | `preferences_set {values: {keep_painting: true}}`, then `object_reload_from_disk {objects: [0]}` | more than 0 | `preferences_get` gives `keep_painting` true: with it on the same call keeps the painting |
 | 5 | `part_replace {object: 0, part: 0, path: W/top4.stl}` | more than 0 | part 0's `triangles` 14: with the preference on, the painting is carried onto a mesh of other triangles |
 
+**Scenario: measuring meshes and placing copies**
+
+block and other are 20 mm cubes added with `object_add_primitive` at `corner(0) + (100, 100, 0)` and `corner(0) +
+(200, 200, 0)`, with `object_select {none: true}` between them; ball is a sphere of `size: [20]` added at `corner(0) +
+(60, 180, 0)`. Instances are read back through `object_list {detail: true}`, places as +(x, y) of the box centre.
+
+| # | Step | Objects after | Also checked |
+|---|---|---|---|
+| 1 | block, other and ball added | block@0 · other@0 · ball@0 | |
+| 2 | `object_mesh_describe {kind: "stats", objects: [0]}` | as after 1 | facets 12, `volume_mm3` 8000, `area_mm2` 2400, manifold true, `open_edges` 0, shells 1; facets equal block's `triangles` in `object_list` |
+| 3 | `object_mesh_describe {kind: "flat_faces", objects: [0]}` | as after 1 | six faces of `area_mm2` 400, ranks 0 to 5; exactly one `on_bed`, its normal `[0, 0, -1]` |
+| 4 | `object_mesh_describe {kind: "raycast", origin: corner(0) + (100, 100, 50), direction: [0, 0, -1]}` | as after 1 | the reply's `hit`: object 0, part 0, point z 20, normal `[0, 0, 1]`, distance 30, each to 0.001 |
+| 5 | `object_mesh_describe {kind: "distance", a: [0, 0, 0], b: [3, 4, 12]}` | as after 1 | distance 13, horizontal 5 |
+| 6 | `object_transform {object: 0, z_min: 5}` | as after 1 | block's `bbox.min` z 5 and `auto_drop` false: z_min lifts it and keeps it there |
+| 7 | `undo` | as after 1 | block's `bbox.min` z 0, `auto_drop` true: the lift and the Auto Drop change were one undo step |
+| 8 | `object_transform {objects: [0, 1], translate: [10, 0, 0]}` | as after 1 | block at +(110, 100), other at +(210, 200); the reply's `results` has two entries |
+| 9 | `undo` | as after 1 | block at +(100, 100), other at +(200, 200): one undo step for both |
+| 10 | `object_transform {object: 0, rotate_axis: [0, 0, 1], angle_deg: 45}` | as after 1 | block's `rotation_deg` `[0, 0, 45]`, still at +(100, 100): it turns about its box centre |
+| 11 | `object_lay_on_face {object: 0, auto: true, rank: 0}` | as after 1 | the reply's six `candidates`; block's `bbox.size` z 20 and `bbox.min` z 0; no gizmo open (`app_state.gizmo` none) |
+| 12 | `undo`, twice | as after 1 | block's `rotation_deg` `[0, 0, 0]` |
+| 13 | `object_set_instances {object: 0, count: 3, spacing: 5}` | block@0×3 · other@0 · ball@0 | instance 0 still at +(100, 100); the squares of instances 1 and 2 inside plate 0, each at least 5 mm clear of every other instance's square in x or y; the reply's `placed` has two entries, `on_bed` true |
+| 14 | `undo` | as after 1 | block has one instance: adding and placing were one undo step |
+| 15 | `object_set_instances {object: 0, count: 2, positions: [{position: corner(0) + (50, 50), rotate_z_deg: 90}]}` | block@0×2 · other@0 · ball@0 | instance 1 at +(50, 50), `rotation_deg` `[0, 0, 90]` |
+| 16 | `undo` | as after 1 | |
+| 17 | `part_add {object: 1, type: "modifier", shape: "slab"}` | as after 1 | other's new modifier: `size` `[30, 30, 10]`, at +(200, 200, 5): 1.5 times the footprint, half the height, on the bed; the reply's `box` and `object_box` |
+| 18 | `part_add {object: 1, type: "modifier", shape: "cube", fit: "object_xy", margin: 2, size: [1, 1, 4], name: "rim", settings: {sparse_infill_density: "50%"}, center_rel: [0.5, 0.5, 1]}` | as after 1 | the modifier named rim, `size` `[24, 24, 4]`, at +(200, 200, 20); `settings_get {target: "part", object: 1, part: <its index>}` gives `sparse_infill_density` `50%` |
+| 19 | `undo` | as after 17 | other has two parts: the part, its name and its settings were one undo step |
+| 20 | `object_simplify {object: 2, target_ratio: 0.5}` | as after 1 | the reply's `facets` at most half of `facets_before`, and ball's `triangles` in `object_list` the reply's `facets`; no gizmo open |
+| 21 | `undo` | as after 1 | ball's `triangles` the reply's `facets_before` |
+| 22 | `object_simplify {object: 2}` | as after 1 | `app_state.gizmo` Simplify: with no acting argument the call opens the gizmo, as before; then `object_select {none: true}` |
+| 23 | `object_convert_units {objects: [1], conversion: "from_inch"}` | block@0 · ball@0 · other@0: the converted object goes last | other's `bbox.size` `[508, 508, 508]` to 0.01 |
+| 24 | `object_convert_units {objects: [1], conversion: "to_inch"}` | as after 23 | refused, `not_offered`: ball, an object not converted from inches has nothing to restore |
+| 25 | `undo` | as after 1 | other's `bbox.size` `[20, 20, 20]` |
+| 26 | `object_transform {object: 1, position: corner(0) + (-150, 100, 0)}`, then `object_arrange {plates: 0, include_off_plate: true}` | as after 1 | the reply's `brought` `[[1, 0]]` and `off_plate` `[]`; every instance's square inside plate 0, no two overlapping |
+
 **Scenario: what the project keeps**
 
 One project holds what each part keeps in the file, and one save and reopen checks all of it: the plates' names and
@@ -728,6 +763,12 @@ unscaled and not mirrored, and a plate's settings as in a plate's own settings.
   `ModelObject::ensure_on_bed()`, which leaves an object with Auto Drop off where it is.
 
 **Not checked:**
+- `object_mesh_describe` raycast through a pixel, and `overhangs`: a pixel depends on the window's size and the
+  camera, and overhang areas on the mesh's triangulation; `test_mcp_mesh_geometry` checks both computations on cubes.
+- `object_auto_orient {goal}` and `object_arrange {avoid_calibration_region}`: their effect depends on the orient and
+  arrange jobs' results, and no tool reads the orient setting the goal puts back.
+- `object_scale_to_fit {margin}`, `object_clone {spacing}` and `object_lay_on_face {facet}`: the first depends on the
+  bed's size and the others repeat what steps 13 and 11 check.
 - The refusals of a plate index the project lacks for each plate command, and Rename Plate's name dialog: they are
   checked in `test_menu_items_refusals`.
 - A mixed slot deleted with `filament_delete`: `test_filaments`' mixed filaments delete one and read the slots and the

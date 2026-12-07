@@ -196,6 +196,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/McpTargets.cpp
     GUI/Mcp/McpTargets.hpp
     GUI/Mcp/McpTools.hpp
+    GUI/Mcp/MeshGeometry.cpp
+    GUI/Mcp/MeshGeometry.hpp
     GUI/Mcp/McpPluginCaller.cpp
     GUI/Mcp/McpPluginCaller.hpp
     GUI/Mcp/PaintSelector.cpp
@@ -213,6 +215,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/CatalogTools.cpp
     GUI/Mcp/Tools/FilamentTools.cpp
     GUI/Mcp/Tools/GuiTools.cpp
+    GUI/Mcp/Tools/ObjectMeshTools.cpp
     GUI/Mcp/Tools/ObjectTools.cpp
     GUI/Mcp/Tools/PaintTools.cpp
     GUI/Mcp/Tools/PlateAnalysisTools.cpp

@@ -42,6 +42,7 @@ add_executable(${_TEST_NAME}_tests
     test_mcp_protocol.cpp
     test_mcp_recording.cpp
     test_mcp_scene.cpp
+    test_mcp_mesh_geometry.cpp
     test_mcp_tools.cpp
     test_mcp_ui.cpp
     test_mcp_web.cpp

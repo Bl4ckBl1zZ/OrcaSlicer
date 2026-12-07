@@ -1438,7 +1438,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Change one instance's placement, or one part's with part. translate is in mm, position where it goes (mm, as the Move panel shows it, whatever mode says), rotate in degrees about X/Y/Z, scale a factor (one number or `[x, y, z]`), size `[x, y, z]` mm along the object's or part's own axes, plate moves the instance onto that plate at the same place. mode \"relative\" (default) adds to the current placement (a scale multiplies it), \"absolute\" sets it. An instance is dropped back onto the bed, unless its object's `auto_drop` is off; `drop_to_bed` false lets it sink into the bed, but an object of one part left above the bed still drops. A part moves as the Object manipulation panel moves it: translate and rotate along the bed's axes, measured on instance 0, scale and size along its own axes; every instance shows the change, and Auto Drop may lower the object afterwards. The instance is the object's instance (default 0) and the part one of its parts; with no object, the instance or part selected in the Prepare view, or instance 0 of the object selected. One undo step. Reply: the instance's offset, scale and plate, or the part's size along its own axes and its `object_list` entry (`part_info`), and what it moved (instances or parts).",
+   "description": "Change one instance's placement, or one part's with part. translate is in mm, position where it goes (mm, as the Move panel shows it, whatever mode says), rotate in degrees about X/Y/Z, scale a factor (one number or `[x, y, z]`), size `[x, y, z]` mm along the object's or part's own axes, plate moves the instance onto that plate at the same place. mode \"relative\" (default) adds to the current placement (a scale multiplies it), \"absolute\" sets it. An instance is dropped back onto the bed, unless its object's `auto_drop` is off; `drop_to_bed` false lets it sink into the bed, but an object of one part left above the bed still drops. A part moves as the Object manipulation panel moves it: translate and rotate along the bed's axes, measured on instance 0, scale and size along its own axes; every instance shows the change, and Auto Drop may lower the object afterwards. The instance is the object's instance (default 0) and the part one of its parts; with no object, the instance or part selected in the Prepare view, or instance 0 of the object selected. One undo step. Reply: the instance's offset, scale and plate, or the part's size along its own axes and its `object_list` entry (`part_info`), and what it moved (instances or parts). objects, instances and parts (or their ids) name several targets, each changed alike in the one undo step, the reply then listing each one's (results). `rotate_axis` with `angle_deg` turns about any axis through the instance's box centre (about \"center\", default) or its origin (\"origin\"); a part turns about its centre. frame \"local\" reads translate, rotate and `rotate_axis` along the target's own axes instead of the bed's. reset puts the rotation, scale or mirror back to none, before the rest. `z_min` puts the lowest point at that height and turns the object's Auto Drop off (`object_set_auto_drop`), so it stays. A part takes an absolute rotate (its rotation in the object) and `center_rel`, its centre at fractions of the object's box ([0.5, 0.5, 1] is the top's centre).",
    "destructive": false,
    "group": "Objects",
    "guard": "mutate",
@@ -1447,9 +1447,36 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "about": {
+      "description": "What `rotate_axis` passes through: the instance's box centre (default) or its origin.",
+      "enum": [
+       "center",
+       "origin"
+      ],
+      "type": "string"
+     },
+     "angle_deg": {
+      "description": "Degrees about `rotate_axis`, counterclockwise looking against it.",
+      "type": "number"
+     },
+     "center_rel": {
+      "description": "`[x, y, z]`, each 0..1 across its object's box, a part only: where its centre goes.",
+      "items": {
+       "type": "number"
+      },
+      "type": "array"
+     },
      "drop_to_bed": {
       "description": "Default true; instances only.",
       "type": "boolean"
+     },
+     "frame": {
+      "description": "The axes translate, rotate and `rotate_axis` are along: the bed's (default) or the target's own.",
+      "enum": [
+       "world",
+       "local"
+      ],
+      "type": "string"
      },
      "instance": {
       "description": "An instance of the object (`object_list`).",
@@ -1460,6 +1487,20 @@
       "description": "The instance's id in `object_list`.",
       "minimum": 0,
       "type": "integer"
+     },
+     "instance_ids": {
+      "description": "The instances' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "instances": {
+      "description": "`[[object, instance], ...]`",
+      "items": {
+       "type": "array"
+      },
+      "type": "array"
      },
      "mode": {
       "description": "Default relative.",
@@ -1479,6 +1520,20 @@
       "minimum": 0,
       "type": "integer"
      },
+     "object_ids": {
+      "description": "The objects' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "objects": {
+      "description": "Object indices.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
      "part": {
       "description": "A part of the object (`object_list`).",
       "minimum": 0,
@@ -1488,6 +1543,20 @@
       "description": "The part's id in `object_list`.",
       "minimum": 0,
       "type": "integer"
+     },
+     "part_ids": {
+      "description": "The parts' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "parts": {
+      "description": "`[[object, part], ...]`",
+      "items": {
+       "type": "array"
+      },
+      "type": "array"
      },
      "plate": {
       "description": "Move the instance to this plate.",
@@ -1501,8 +1570,27 @@
       },
       "type": "array"
      },
+     "reset": {
+      "description": "What to put back to none first: rotation, scale, mirror.",
+      "items": {
+       "enum": [
+        "rotation",
+        "scale",
+        "mirror"
+       ],
+       "type": "string"
+      },
+      "type": "array"
+     },
      "rotate": {
-      "description": "`[x, y, z]` degrees; relative only for a part",
+      "description": "`[x, y, z]` degrees; absolute for a part is its rotation in the object",
+      "items": {
+       "type": "number"
+      },
+      "type": "array"
+     },
+     "rotate_axis": {
+      "description": "`[x, y, z]`: the axis to turn about, with angle_deg.",
       "items": {
        "type": "number"
       },
@@ -1531,6 +1619,10 @@
        "type": "number"
       },
       "type": "array"
+     },
+     "z_min": {
+      "description": "mm: the height of the lowest point. Turns Auto Drop off.",
+      "type": "number"
      }
     },
     "type": "object"
@@ -2150,7 +2242,7 @@
     }
    ],
    "completion": "immediate",
-   "description": "Give an object this many instances (count), as Set Number of Instances does, or one more or one fewer (delta 1 or -1), as the toolbar's + and - do: the object named, else the one selected in the Prepare view, or the object of the selected instance or part. With no arguments the dialog asks for the count (`blocked_by_dialog`). New instances overlap; arrange afterwards. One undo step; the object is selected. Reply: the object (objects, object) and instances, how many it has.",
+   "description": "Give an object this many instances (count), as Set Number of Instances does, or one more or one fewer (delta 1 or -1), as the toolbar's + and - do: the object named, else the one selected in the Prepare view, or the object of the selected instance or part. With no arguments the dialog asks for the count (`blocked_by_dialog`). New instances overlap; arrange afterwards, or give spacing: each new one goes to the free spot nearest to instance 0 on its plate, that far from what stands there, else behind the plates. positions puts them at `[x, y]` instead, each turned by `rotate_z_deg` from instance 0's rotation; with move_source the first place is instance 0's. One undo step; the object is selected. Reply: the object (objects, object) and instances, how many it has, and with spacing or positions where each went (placed: [`{object, instance, position, on_bed}`]).",
    "destructive": false,
    "group": "Objects",
    "guard": "mutate",
@@ -2172,6 +2264,10 @@
       ],
       "type": "integer"
      },
+     "move_source": {
+      "description": "positions: the first place is instance 0's.",
+      "type": "boolean"
+     },
      "object": {
       "description": "Object index (`object_list`).",
       "minimum": 0,
@@ -2182,12 +2278,24 @@
       "minimum": 0,
       "type": "integer"
      },
+     "positions": {
+      "description": "`[{position: [x, y], rotate_z_deg}]`: where the new ones go.",
+      "items": {
+       "type": "object"
+      },
+      "type": "array"
+     },
      "silent": {
       "description": "true runs the command without asking; it then needs count or delta. A call with no arguments, or with exactly an action's arguments, does what a person's pick of that action does.",
       "enum": [
        true
       ],
       "type": "boolean"
+     },
+     "spacing": {
+      "description": "mm: spread the new ones out this far apart.",
+      "minimum": 0,
+      "type": "number"
      }
     },
     "type": "object"
@@ -2723,7 +2831,7 @@
     }
    ],
    "completion": "immediate",
-   "description": "Scale objects as one to fit the current plate's print volume and move them into it, as Scale to build volume does: those named, else the objects and instances selected in the Prepare view. Cut objects and a bed of another shape than a rectangle or a circle are refused. One undo step; the targets are left selected. Reply: what it scaled (objects, instances) and each instance's scale (scales: [`{object, instance, scale}`]).",
+   "description": "Scale objects as one to fit the current plate's print volume and move them into it, as Scale to build volume does: those named, else the objects and instances selected in the Prepare view. Cut objects and a bed of another shape than a rectangle or a circle are refused. margin then shrinks each instance about its centre until it is that far inside the bed's edges. One undo step; the targets are left selected. Reply: what it scaled (objects, instances) and each instance's scale (scales: [`{object, instance, scale}`]).",
    "destructive": false,
    "group": "Objects",
    "guard": "mutate",
@@ -2732,6 +2840,11 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "margin": {
+      "description": "mm to keep clear of the bed's edges.",
+      "minimum": 0,
+      "type": "number"
+     },
      "object_ids": {
       "description": "The objects' ids in `object_list`.",
       "items": {
@@ -2770,7 +2883,7 @@
     }
    ],
    "completion": "immediate",
-   "description": "Turn objects to the orientation that prints best, as Auto-Orient does: those named and those that stand on plates, else what is selected in the Prepare view, an instance or a part standing for its object, or every object when nothing is selected. An object on a locked plate, or one that is not printable, keeps its orientation. A call that names objects or plates turns no other object: a plate named that holds no objects, a locked plate named, and objects named none of which can be turned (not printable, or on a locked plate) are refused. A selection of objects that are not printable, none on a locked plate, leaves the job to turn every other object, as the toolbar's does. Waits for the job to end. One undo step; objects named are left selected. Reply: the objects it turned (objects) and the rotation of each instance it turned (rotations: [`{object, instance, rotation_deg}`]).",
+   "description": "Turn objects to the orientation that prints best, as Auto-Orient does: those named and those that stand on plates, else what is selected in the Prepare view, an instance or a part standing for its object, or every object when nothing is selected. An object on a locked plate, or one that is not printable, keeps its orientation. A call that names objects or plates turns no other object: a plate named that holds no objects, a locked plate named, and objects named none of which can be turned (not printable, or on a locked plate) are refused. A selection of objects that are not printable, none on a locked plate, leaves the job to turn every other object, as the toolbar's does. Waits for the job to end. One undo step; objects named are left selected. goal picks what the job minimises for this call alone: min_support (the overhang area, its default) or min_volume (the support volume). Reply: the objects it turned (objects) and the rotation of each instance it turned (rotations: [`{object, instance, rotation_deg}`]).",
    "destructive": false,
    "group": "Objects",
    "guard": "mutate",
@@ -2779,6 +2892,14 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "goal": {
+      "description": "What to minimise; default the orient settings'.",
+      "enum": [
+       "min_support",
+       "min_volume"
+      ],
+      "type": "string"
+     },
      "object_ids": {
       "description": "The objects' ids in `object_list`.",
       "items": {
@@ -3070,7 +3191,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Make copies of objects as new objects, as the Clone dialog does: those named, else what is selected in the Prepare view (an object whole, or some of its instances, which a copy holds as one new object). count copies of each (default 1, as the dialog's field starts), added after the other objects, placed near them on the current plate; the last copies are left selected. With arrange true the current plate is then arranged, as the dialog's Auto arrange plate after cloning does; without arrange, the dialog's choice: the `auto_arrange` preference. The call waits for the arrangement. One undo step for the copies, and one for the arrangement. Reply: the new objects (objects), what was copied (copied: its objects, or its instances where instances were selected), `object_count` and arranged.",
+   "description": "Make copies of objects as new objects, as the Clone dialog does: those named, else what is selected in the Prepare view (an object whole, or some of its instances, which a copy holds as one new object). count copies of each (default 1, as the dialog's field starts), added after the other objects, placed near them on the current plate; the last copies are left selected. With arrange true the current plate is then arranged, as the dialog's Auto arrange plate after cloning does; without arrange, the dialog's choice: the `auto_arrange` preference. The call waits for the arrangement. One undo step for the copies, and one for the arrangement. spacing spreads the copies out instead, each at the free spot nearest to the first thing copied on its plate, that far from what stands there, else behind the plates; positions puts their instances at `[x, y]`, each turned by `rotate_z_deg` from the source's rotation; neither arranges. Reply: the new objects (objects), what was copied (copied: its objects, or its instances where instances were selected), `object_count`, arranged, and with spacing or positions where each instance went (placed: [`{object, instance, position, on_bed}`]).",
    "destructive": false,
    "examples": [
     {
@@ -3130,6 +3251,18 @@
        "type": "integer"
       },
       "type": "array"
+     },
+     "positions": {
+      "description": "`[{position: [x, y], rotate_z_deg}]`: where the copies' instances go.",
+      "items": {
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "spacing": {
+      "description": "mm: spread the copies out this far apart.",
+      "minimum": 0,
+      "type": "number"
      }
     },
     "type": "object"
@@ -3236,7 +3369,7 @@
     }
    ],
    "completion": "immediate",
-   "description": "Arrange the objects of every unlocked plate as the toolbar's Arrange does, or of one plate (plates: an index or \"current\") as its Arrange icon does. With `fill_object` (or `fill_object_id`), fill that object's plate with more of it instead, as Fill bed with instances (or copies, by `fill_with`) does (reply: added, how many). spacing, rotate, `align_y` and `multi_material` are the Arrange options panel's settings: the values given stay in the panel, so later arranges use them too. Waits for the arrangement (a longer one replies with a job). Reply: the settings in force, instances left off every plate, plates the all-plates arrange skipped and the job's notifications. An arrange may reorder objects, so `object_list` again. One undo step. Called with no arguments it is Auto-Arrange, the toolbar's Arrange with the panel's settings, and waits and replies as any other call.",
+   "description": "Arrange the objects of every unlocked plate as the toolbar's Arrange does, or of one plate (plates: an index or \"current\") as its Arrange icon does. With `fill_object` (or `fill_object_id`), fill that object's plate with more of it instead, as Fill bed with instances (or copies, by `fill_with`) does (reply: added, how many). spacing, rotate, `align_y` and `multi_material` are the Arrange options panel's settings: the values given stay in the panel, so later arranges use them too. Waits for the arrangement (a longer one replies with a job). Reply: the settings in force, instances left off every plate, plates the all-plates arrange skipped and the job's notifications. An arrange may reorder objects, so `object_list` again. One undo step. Called with no arguments it is Auto-Arrange, the toolbar's Arrange with the panel's settings, and waits and replies as any other call. `avoid_calibration_region` is the panel's Avoid extrusion calibration region, kept as the other options are. With one plate, `include_off_plate` first moves the instances that stand on no plate onto it (an undo step of its own), so that its arrange takes them (reply: brought, [object, instance]).",
    "destructive": false,
    "group": "Objects",
    "guard": "mutate",
@@ -3247,6 +3380,10 @@
     "properties": {
      "align_y": {
       "description": "Align to Y axis (off while rotate is on).",
+      "type": "boolean"
+     },
+     "avoid_calibration_region": {
+      "description": "Avoid the extrusion calibration region.",
       "type": "boolean"
      },
      "fill_object": {
@@ -3266,6 +3403,10 @@
        "copies"
       ],
       "type": "string"
+     },
+     "include_off_plate": {
+      "description": "One plate: bring the instances on no plate onto it first.",
+      "type": "boolean"
      },
      "multi_material": {
       "description": "Allow multiple materials on same plate.",
@@ -3633,7 +3774,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Open the Simplify gizmo on a part: the part named, else the only part of the object named (an object of several parts needs part), else the selected part. The detail level or ratio and Apply are left to the gizmo. Read the gizmo's panel with `widget_list {include_imgui: true}`, set its fields with `widget_set_value`, press its buttons with `widget_click`, and click or drag on the model with `mouse_gesture`; `object_select {none: true}` closes it. The gizmo already open on the same target stays open. Reply: gizmo (its name, as `app_state.gizmo` gives it), active, and what is selected (objects, instances, parts).",
+   "description": "Open the Simplify gizmo on a part: the part named, else the only part of the object named (an object of several parts needs part), else the selected part. The detail level or ratio and Apply are left to the gizmo. Acts from arguments: `target_ratio`, `target_facets`, `max_error_mm`. With any of them it simplifies the part itself, as the gizmo's Apply does, and opens no gizmo: down to a share of its triangles (target_ratio, default 0.5) or a count (target_facets), stopping early once a collapse would move the surface more than max_error_mm; max_error_mm alone decimates as far as that error allows. Refused while a gizmo is open. One undo step; its painting is kept or cleared as the Keep painting preference says. A call that acts replies object, part, facets_before, facets and painting_kept. Read the gizmo's panel with `widget_list {include_imgui: true}`, set its fields with `widget_set_value`, press its buttons with `widget_click`, and click or drag on the model with `mouse_gesture`; `object_select {none: true}` closes it. The gizmo already open on the same target stays open. Reply: gizmo (its name, as `app_state.gizmo` gives it), active, and what is selected (objects, instances, parts). Read the gizmo's panel with `widget_list {include_imgui: true}`, set its fields with `widget_set_value`, press its buttons with `widget_click`, and click or drag on the model with `mouse_gesture`; `object_select {none: true}` closes it. The gizmo already open on the same target stays open. Reply: gizmo (its name, as `app_state.gizmo` gives it), active, and what is selected (objects, instances, parts).",
    "destructive": false,
    "examples": [
     {
@@ -3652,12 +3793,13 @@
       {
        "args": {
         "object": 2,
-        "part": 1
+        "part": 1,
+        "target_ratio": 0.5
        },
        "tool": "object_simplify"
       }
      ],
-     "title": "Simplify part 1 of object 2"
+     "title": "Halve the triangles of part 1 of object 2"
     }
    ],
    "group": "Objects",
@@ -3667,6 +3809,11 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "max_error_mm": {
+      "description": "mm: the most a collapse may move the surface.",
+      "exclusiveMinimum": 0,
+      "type": "number"
+     },
      "object": {
       "description": "Object index (`object_list`).",
       "minimum": 0,
@@ -3686,6 +3833,17 @@
       "description": "The part's id in `object_list`.",
       "minimum": 0,
       "type": "integer"
+     },
+     "target_facets": {
+      "description": "The triangles to keep.",
+      "minimum": 4,
+      "type": "integer"
+     },
+     "target_ratio": {
+      "description": "The share of the part's triangles to keep.",
+      "exclusiveMaximum": 1,
+      "exclusiveMinimum": 0,
+      "type": "number"
      }
     },
     "type": "object"
@@ -3845,7 +4003,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Lay an object's instance, the first unless instance is given, on one of its faces, as a click on that face in the Lay on Face gizmo does. Acts from arguments: `normal`, `frame`. With none of them it opens the Lay on Face gizmo. normal is the direction the face points out to: in the object's own frame (frame object, the default, where `[0, 0, -1]` is the face that was its bottom) or in the 3D view's (frame world, where the face points now). The instance turns so that face lies on the bed and drops onto it, one undo step; the object's other instances turn with it. No flat face is looked for: the direction is laid down as given. A call that acts replies object, instance and rotation, the instance's rotation in degrees as `object_list` gives it. Read the gizmo's panel with `widget_list {include_imgui: true}`, set its fields with `widget_set_value`, press its buttons with `widget_click`, and click or drag on the model with `mouse_gesture`; `object_select {none: true}` closes it. The gizmo already open on the same target stays open. Reply: gizmo (its name, as `app_state.gizmo` gives it), active, and what is selected (objects, instances, parts).",
+   "description": "Lay an object's instance, the first unless instance is given, on one of its faces, as a click on that face in the Lay on Face gizmo does. Acts from arguments: `normal`, `frame`, `auto`, `rank`, `facet`, `facet_part`. With none of them it opens the Lay on Face gizmo. normal is the direction the face points out to: in the object's own frame (frame object, the default, where `[0, 0, -1]` is the face that was its bottom) or in the 3D view's (frame world, where the face points now). The instance turns so that face lies on the bed and drops onto it, one undo step; the object's other instances turn with it. No flat face is looked for: the direction is laid down as given. Instead of normal, auto lays it on one of its flat faces, largest first (rank, default 0, as `object_mesh_describe` {kind: \"flat_faces\"} ranks them), and replies the candidates; facet lays it on that triangle of part facet_part (default 0). A call that acts replies object, instance and rotation, the instance's rotation in degrees as `object_list` gives it. Read the gizmo's panel with `widget_list {include_imgui: true}`, set its fields with `widget_set_value`, press its buttons with `widget_click`, and click or drag on the model with `mouse_gesture`; `object_select {none: true}` closes it. The gizmo already open on the same target stays open. Reply: gizmo (its name, as `app_state.gizmo` gives it), active, and what is selected (objects, instances, parts).",
    "destructive": false,
    "examples": [
     {
@@ -3889,6 +4047,20 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "auto": {
+      "description": "Lay it on a flat face found on its convex hull: the largest, or rank.",
+      "type": "boolean"
+     },
+     "facet": {
+      "description": "A triangle's index in the part's mesh.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "facet_part": {
+      "description": "facet's part, default 0.",
+      "minimum": 0,
+      "type": "integer"
+     },
      "frame": {
       "description": "The frame normal is in: the object's own (default) or the 3D view's. Needs normal.",
       "enum": [
@@ -3921,6 +4093,11 @@
      },
      "object_id": {
       "description": "The object's id in `object_list`.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "rank": {
+      "description": "Which flat face, 0 = the largest.",
       "minimum": 0,
       "type": "integer"
      }
@@ -4181,7 +4358,247 @@
   },
   {
    "completion": "immediate",
-   "description": "Add a part, negative part, modifier, support blocker or enforcer, or precise seam to an object, as its context menu's Add items do: a primitive shape at a size, or a model file as Load... adds it. The part lands where the menu puts it (a shape beside the object, a file at its coordinates relative to the object's first part) unless position is given. Like the menu, adding a shape folds the instance's rotation and scale into the object's parts (the instance's scale then reads 1). Refused for an object with several instances: add parts first. A STEP file may ask for mesh options (`blocked_by_dialog`). The object is the one named, else the one selected in the Prepare view, or the object of the selected instance or part. The new part is selected; one undo step. Reply: its index, which is not always the last (parts are ordered by type), the object's part count and the part's `object_list` entry (`part_info`), and the object (objects).",
+   "description": "Measure objects' meshes without changing them. kind `stats`: each target's facets, `volume_mm3`, `area_mm2`, manifold, `open_edges`, shells and bbox. `overhangs`: the area facing down within `threshold_deg` of straight down (the support painting gizmo's angle test; facets resting on the bed are left out), its share of the surface, the lowest overhanging point and the largest connected regions (clusters, up to limit, each with its part and box), to judge where supports go before slicing. `flat_faces`: the faces an object can be laid on, the planes of its convex hull as the instance turns it, largest first, each with its rank, normal and area (`on_bed` for the one it stands on); `object_lay_on_face {auto: true, rank}` lays it on one. `raycast`: what a ray first hits among the targets, else every object, cast from origin along direction, or through a pixel of the shown 3D view with the camera `app_state.camera` reports (`view_set` moves it): the object, instance and part (indices and ids), facet, point, `point_in_part`, normal and distance, or hit null. `distance`: between the points a and b, with delta and the horizontal distance. A target is an object (its first instance), an instance, or a part (on the first instance); with none named, the selection in the Prepare view. Points, normals and boxes are in the bed coordinates `object_list` uses, mm.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "kind": "overhangs",
+        "objects": [
+         0
+        ],
+        "threshold_deg": 50
+       },
+       "tool": "object_mesh_describe"
+      }
+     ],
+     "title": "Find how much of object 0 overhangs, and where"
+    },
+    {
+     "calls": [
+      {
+       "args": {
+        "kind": "flat_faces",
+        "objects": [
+         1
+        ]
+       },
+       "tool": "object_mesh_describe"
+      },
+      {
+       "args": {
+        "auto": true,
+        "object": 1,
+        "rank": 1
+       },
+       "tool": "object_lay_on_face"
+      }
+     ],
+     "title": "Lay object 1 on its second largest flat face"
+    }
+   ],
+   "group": "Objects",
+   "guard": "inspect",
+   "has_own_action": false,
+   "idempotent": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "a": {
+      "description": "distance: `[x, y, z]` mm.",
+      "items": {
+       "type": "number"
+      },
+      "type": "array"
+     },
+     "b": {
+      "description": "distance: `[x, y, z]` mm.",
+      "items": {
+       "type": "number"
+      },
+      "type": "array"
+     },
+     "direction": {
+      "description": "raycast: `[x, y, z]`, the way the ray goes; any length but zero.",
+      "items": {
+       "type": "number"
+      },
+      "type": "array"
+     },
+     "instance_ids": {
+      "description": "The instances' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "instances": {
+      "description": "`[[object, instance], ...]`",
+      "items": {
+       "type": "array"
+      },
+      "type": "array"
+     },
+     "kind": {
+      "description": "What to measure.",
+      "enum": [
+       "stats",
+       "overhangs",
+       "flat_faces",
+       "raycast",
+       "distance"
+      ],
+      "type": "string"
+     },
+     "limit": {
+      "description": "overhangs: how many clusters to list. Default 10.",
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "object_ids": {
+      "description": "The objects' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "objects": {
+      "description": "Object indices.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "origin": {
+      "description": "raycast: `[x, y, z]` mm, where the ray starts. With direction.",
+      "items": {
+       "type": "number"
+      },
+      "type": "array"
+     },
+     "part_ids": {
+      "description": "The parts' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "parts": {
+      "description": "`[[object, part], ...]`",
+      "items": {
+       "type": "array"
+      },
+      "type": "array"
+     },
+     "pixel": {
+      "description": "raycast: `[x, y]` logical pixels of the shown 3D view, from its top left corner, as `object_list {screen: true}` gives them.",
+      "items": {
+       "type": "number"
+      },
+      "type": "array"
+     },
+     "threshold_deg": {
+      "description": "overhangs: a facet counts within this angle of straight down. Default 45.",
+      "maximum": 90,
+      "minimum": 0,
+      "type": "number"
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "type": "object"
+   },
+   "key": "object_mesh_describe",
+   "listed": true,
+   "open_world": false,
+   "operations": [],
+   "read_only": true,
+   "title": "Measure meshes"
+  },
+  {
+   "completion": "immediate",
+   "description": "Scale objects modelled in other units to millimeters, or back, as the object menu's Convert from Inches, Restore to Inch, Convert from Meters and Restore to Meter do: those named, else the objects of the selection in the Prepare view. conversion `from_inch` scales by 25.4 and `from_meter` by 1000; `to_inch` and `to_meter` undo them. As in the menu, an object is offered a conversion only once, and a restore only after it: one any of whose parts is converted already, or not converted for a restore, is refused. Refused while a gizmo is open. The conversion replaces the objects: the converted ones go to the end of the object list, in the order of their indices, and are selected. One undo step. Reply: the new objects (objects), what was converted (converted), conversion, and each new object's size (sizes: [`{object, size}`]).",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "conversion": "from_inch",
+        "objects": [
+         0
+        ]
+       },
+       "tool": "object_convert_units"
+      }
+     ],
+     "title": "Scale an object modelled in inches to millimeters"
+    },
+    {
+     "calls": [
+      {
+       "args": {
+        "conversion": "to_meter"
+       },
+       "tool": "object_convert_units"
+      }
+     ],
+     "title": "Undo a conversion from meters on the selected objects"
+    }
+   ],
+   "group": "Objects",
+   "guard": "mutate",
+   "has_own_action": false,
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "conversion": {
+      "description": "The menu item.",
+      "enum": [
+       "from_inch",
+       "to_inch",
+       "from_meter",
+       "to_meter"
+      ],
+      "type": "string"
+     },
+     "object_ids": {
+      "description": "The objects' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "objects": {
+      "description": "Object indices.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "conversion"
+    ],
+    "type": "object"
+   },
+   "key": "object_convert_units",
+   "listed": true,
+   "open_world": false,
+   "operations": [
+    "select_targets"
+   ],
+   "read_only": false,
+   "title": "Convert units"
+  },
+  {
+   "completion": "immediate",
+   "description": "Add a part, negative part, modifier, support blocker or enforcer, or precise seam to an object, as its context menu's Add items do: a primitive shape at a size, or a model file as Load... adds it. The part lands where the menu puts it (a shape beside the object, a file at its coordinates relative to the object's first part) unless position is given. Like the menu, adding a shape folds the instance's rotation and scale into the object's parts (the instance's scale then reads 1). Refused for an object with several instances: add parts first. A STEP file may ask for mesh options (`blocked_by_dialog`). The object is the one named, else the one selected in the Prepare view, or the object of the selected instance or part. The new part is selected; one undo step. Reply: its index, which is not always the last (parts are ordered by type), the object's part count and the part's `object_list` entry (`part_info`), and the object (objects), with the part's box and the object's on the bed (box, object_box). The shape slab is a cube under the object, by default 1.5 times its footprint and half its height, on the bed; fit object_xy sizes a cube or slab to the object's footprint plus `margin` on each side. `center_rel` places the part's centre at fractions of the object's box ([0.5, 0.5, 1] is the top's centre). rotation, name, filament, settings (the part's own, as `settings_set` with target part) and a precise seam's subtype are set in the same undo step.",
    "destructive": false,
    "group": "Parts",
    "guard": "mutate",
@@ -4190,6 +4607,32 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "center_rel": {
+      "description": "Instead of position: `[x, y, z]`, each 0..1 across the object's box, for the part's centre.",
+      "items": {
+       "type": "number"
+      },
+      "type": "array"
+     },
+     "filament": {
+      "description": "A part or modifier: its filament, 1-based; 0 = the object's.",
+      "type": "integer"
+     },
+     "fit": {
+      "description": "A cube or slab: as wide and deep as the object's footprint.",
+      "enum": [
+       "object_xy"
+      ],
+      "type": "string"
+     },
+     "margin": {
+      "description": "mm added on each side with fit (default 0).",
+      "type": "number"
+     },
+     "name": {
+      "description": "The part's name in the object list.",
+      "type": "string"
+     },
      "object": {
       "description": "Object index (`object_list`).",
       "minimum": 0,
@@ -4211,6 +4654,17 @@
       },
       "type": "array"
      },
+     "rotation": {
+      "description": "`[x, y, z]` degrees: the part's rotation in the object.",
+      "items": {
+       "type": "number"
+      },
+      "type": "array"
+     },
+     "settings": {
+      "description": "The part's own settings, {key: value}, as settings_set takes them.",
+      "type": "object"
+     },
      "shape": {
       "description": "A primitive shape.",
       "enum": [
@@ -4219,7 +4673,8 @@
        "sphere",
        "cone",
        "disc",
-       "torus"
+       "torus",
+       "slab"
       ],
       "type": "string"
      },
@@ -4229,6 +4684,18 @@
        "type": "number"
       },
       "type": "array"
+     },
+     "subtype": {
+      "description": "A precise seam's subtype.",
+      "enum": [
+       "center",
+       "left",
+       "right",
+       "enforced",
+       "blocked",
+       "neutral"
+      ],
+      "type": "string"
      },
      "type": {
       "description": "What the new part is.",

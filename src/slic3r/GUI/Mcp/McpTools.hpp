@@ -85,6 +85,8 @@ void register_catalog_tools(CommandCatalog& catalog, const std::string& design_i
 void register_app_tools(CommandCatalog& catalog, bool cad);
 void register_project_tools(CommandCatalog& catalog);
 void register_object_tools(CommandCatalog& catalog);    // Objects and Parts
+// The commands that measure or convert whole meshes (ObjectMeshTools.cpp), which register_object_tools() adds to its place.
+void register_object_mesh_tools(CommandCatalog& catalog);
 void register_plate_tools(CommandCatalog& catalog);
 // plate_analyze, plate_validate, plate_slice_section and plate_move (PlateAnalysisTools.cpp), which
 // register_plate_tools() adds after its own.

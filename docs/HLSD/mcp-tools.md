@@ -136,14 +136,14 @@ remembered plate type and the plates on the global type. It takes only the types
 |---|---|---|
 | `object_list` | The project as the Objects panel lists it, plate by plate: each object's index, id, name, filament, part count, size and instances; with `detail`, its instances, its parts (a single one too, which the panel folds into the object's row, since painting, a part's filament and its settings address the part), overrides, mesh errors, height ranges and layer height profile (its point count and extreme heights; the points stay in the project file) | `plate`, `detail`, `screen` |
 | `object_select` | Select objects, instances or parts in the 3D view, as clicks do, or everything or nothing | targets, `add`; `all`, `none` |
-| `object_transform` | Move, rotate or scale one instance, or one part | `object`, `instance`, `part`; `translate`, `position`, `rotate`, `scale`, `size`, `plate`; `mode`: relative, absolute; `drop_to_bed` |
+| `object_transform` | Move, rotate or scale one instance or part, or several alike in one undo step | `object`, `instance`, `part`, or the target lists; `translate`, `position`, `rotate`, `scale`, `size`, `plate`; `mode`: relative, absolute; `drop_to_bed`; `rotate_axis` with `angle_deg`, `about`: center, origin; `frame`: world, local; `reset`: rotation, scale, mirror; `z_min`; a part's `center_rel` |
 | `object_add_primitive` | Add a primitive shape as a new object, as Add Primitive does | `shape`: cube, cylinder, sphere, cone, disc, torus; `size`, `position`, `plate`, `name` |
 | `object_add_handy_model` | Add one of the test models the app ships, as Add Handy models does | `model`: one of ten |
 | `object_add_text` | Add a text part to the selected object, or to the object named, or a new object, and open the Text gizmo on it | `object`; `type`: part, negative, modifier |
 | `object_add_svg` | Add an SVG as a new object or as a part of the selected one, or of the object named, and open the SVG gizmo on it | `path`; `object`; `type`: part, negative, modifier |
 | `object_delete` | Delete objects, instances or parts, what stands on a plate, or every object | targets; `plate`; `all` |
 | `object_rename` | Rename an object or a part | `object`, `part`, `name` |
-| `object_set_instances` | Give an object a number of instances, or one more or one fewer | `object`; `count`, or `delta`: 1, -1 |
+| `object_set_instances` | Give an object a number of instances, or one more or one fewer, the new ones overlapping, spread out or placed | `object`; `count`, or `delta`: 1, -1; `spacing`, or `positions` and `move_source` |
 | `object_separate_instances` | Make instances separate objects, as Set as Individual Objects does | `object`, or `instances` |
 | `object_split` | Split an object into objects or into parts | `object`; `into`: objects, parts; `keep_z` |
 | `object_assemble` | Assemble objects into one object of parts | `objects` |
@@ -151,27 +151,32 @@ remembered plate type and the plates on the global type. It takes only the types
 | `object_drop` | Drop objects or parts onto the bed | targets |
 | `object_mirror` | Mirror objects or parts along an axis | `axis`: x, y, z; targets |
 | `object_center` | Centre objects on their plate, or on another | targets; `plate` |
-| `object_scale_to_fit` | Scale objects as one to fit the plate's print volume, and move them into it | targets |
-| `object_auto_orient` | Turn objects to the orientation that prints best | targets; `plates`, a list of indices |
+| `object_scale_to_fit` | Scale objects as one to fit the plate's print volume, and move them into it | targets; `margin` |
+| `object_auto_orient` | Turn objects to the orientation that prints best | targets; `plates`, a list of indices; `goal`: min_support, min_volume |
 | `object_set_printable` | Mark objects, or some of their instances, printable or not | targets, `printable` |
 | `object_set_auto_drop` | Turn Auto Drop on or off for objects | targets, `auto_drop` |
 | `object_fix` | Repair meshes, as Fix Model does, with no progress dialog | targets; `plate`; `all` |
-| `object_clone` | Copy objects as new objects, as the Clone dialog does | targets; `count`, `arrange` |
+| `object_clone` | Copy objects as new objects, as the Clone dialog does | targets; `count`, `arrange`, or `spacing` or `positions` |
 | `object_reload_from_disk` | Load parts again from the files they came from | targets; `all` |
-| `object_arrange` | Arrange every unlocked plate, or one, or fill an object's plate with more of it | `plates`; `spacing`, `rotate`, `align_y`, `multi_material`; `fill_object`, `fill_with`: instances, copies |
+| `object_arrange` | Arrange every unlocked plate, or one, or fill an object's plate with more of it | `plates`; `spacing`, `rotate`, `align_y`, `multi_material`, `avoid_calibration_region`; `include_off_plate`; `fill_object`, `fill_with`: instances, copies |
 | `object_paint` | Paint supports, seams, colors or fuzzy skin on an object's model parts by a rule, or open a painting gizmo on an instance | `type`: supports, seam, color, fuzzy_skin; `object`, `instance`, `part`; acting: `selector`, `action`, `state`, `only_where`, `mode`, `resolution_mm`, `max_new_triangles`, `dry_run` |
 | `object_paint_stats` | What is painted where on model parts: per type and state the area, share and boxes, the painted regions, the facets | targets; `type`; `regions`, `facets`, `limit` |
 | `object_measure` | Open the Measure gizmo on objects, or on the selection as it is | targets |
-| `object_simplify` | Open the Simplify gizmo on a part | `object`, `part` |
+| `object_simplify` | Simplify a part's mesh, or open the Simplify gizmo on it | `object`, `part`; acting: `target_ratio` or `target_facets`, `max_error_mm` |
 | `object_cut` | Cut an instance along a plane, as the Cut gizmo's Perform cut does, or open the Cut gizmo on it | `object`, `instance`; acting: `z` or `plane`, `keep`: both, upper, lower; `upper`, `lower`: as_cut, place_on_cut, flip; `to_parts` |
-| `object_lay_on_face` | Turn an instance so that the face a direction names lies on the bed, or open Lay on Face on it | `object`, `instance`; acting: `normal`, `frame`: object, world |
+| `object_lay_on_face` | Turn an instance so that the face a direction, a flat face or a facet names lies on the bed, or open Lay on Face on it | `object`, `instance`; acting: `normal`, `frame`: object, world; or `auto`, `rank`; or `facet`, `facet_part` |
 | `object_set_brim_ears` | Set an object's brim ears at bed positions, or clear them, or open the Brim Ears gizmo on it | `object`, `instance`; acting: `points`, `clear` |
 | `object_set_height_ranges` | Replace an object's height range modifiers | `object`, `ranges` |
 | `object_set_variable_layer_height` | Run the Variable layer height panel's Adaptive, Smooth or Reset on an object | `action`: adaptive, smooth, reset; `object`; `quality`; `radius`, `keep_min` |
+| `object_mesh_describe` | Measure meshes without changing them: statistics, overhangs, the flat faces an object can lie on, a ray's first hit, the distance between two points | `kind`: stats, overhangs, flat_faces, raycast, distance; targets; `threshold_deg`, `limit`; `pixel`, or `origin` and `direction`; `a`, `b` |
+| `object_convert_units` | Scale objects from inches or meters to millimeters, or back, as the object menu's conversions do | targets; `conversion`: from_inch, to_inch, from_meter, to_meter |
 
 `object_arrange` refuses a locked or an empty plate given by index. An arrange of every plate skips the locked plates
 and those that print in another sequence than the project, and a plate in another sequence arranged alone gets
-automatic spacing, which its `note` says. `object_set_height_ranges` refuses overlapping ranges, which the slicer would
+automatic spacing, which its `note` says. `object_set_instances` and `object_clone` with `spacing` put each copy at
+the free spot nearest to the source on its plate, clear of what stands there and of the bed's excluded areas, and
+park the copies that do not fit in rows behind the plates, so that no copy overlaps another (the grid search is
+`MeshGeometry::FreeSpotPlacer`, tested without the GUI). `object_set_height_ranges` refuses overlapping ranges, which the slicer would
 trim without a word, and keeps a range above the object, which slicing cuts, as the object list keeps it.
 `object_set_variable_layer_height` needs what its toolbar item needs, an FFF printer and the object above the bed, and
 its refusal names what is missing.
@@ -180,7 +185,7 @@ its refusal names what is missing.
 
 | Command | What it does | Variants and main arguments |
 |---|---|---|
-| `part_add` | Add a part, a negative part, a modifier, a support blocker or enforcer, or a precise seam to an object: a primitive shape, or a model file other than an SVG, whose parts `object_add_svg` adds through the SVG gizmo, which places them where the camera looks | `type`: part, negative, modifier, support_blocker, support_enforcer, precise_seam; `shape` and `size`, or `path`; `object`, `position` |
+| `part_add` | Add a part, a negative part, a modifier, a support blocker or enforcer, or a precise seam to an object: a primitive shape, or a model file other than an SVG, whose parts `object_add_svg` adds through the SVG gizmo, which places them where the camera looks; its name, filament, settings and seam subtype in the same undo step | `type`: part, negative, modifier, support_blocker, support_enforcer, precise_seam; `shape` (or slab, a cube under the object) and `size`, or `path`; `fit`: object_xy, `margin`; `object`, `position` or `center_rel`, `rotation`; `name`, `filament`, `settings`, `subtype` |
 | `part_change_type` | Change what parts are, as Change Type does, and a precise seam's subtype | `type`, as `part_add` takes it; `subtype`: center, left, right, enforced, blocked, neutral; `parts` |
 | `part_replace` | Replace a part's mesh with a model file's, keeping its settings, type, filament and placement | `object`, `part`, `path` |
 | `part_boolean` | Open the Mesh Boolean gizmo on an object of two parts or more | `object` |
@@ -724,11 +729,11 @@ These open a dialog or a gizmo whatever their arguments, and the caller answers 
 | Command | Opens | Acting arguments | Left to the gizmo |
 |---|---|---|---|
 | `object_cut` | Cut, on `object`, `instance` | `z`, or `plane` (`point`, `normal`); `keep`; `upper`, `lower`; `to_parts` | connectors, the dovetail, a cut along a contour; `object_fix` repairs the open edges a reply reports |
-| `object_lay_on_face` | Lay on Face, on `object`, `instance` | `normal`, in the object's frame or with `frame: "world"` in the 3D view's | picking one of the flat faces the gizmo finds; the other instances turn with it |
+| `object_lay_on_face` | Lay on Face, on `object`, `instance` | `normal`, in the object's frame or with `frame: "world"` in the 3D view's; `auto` with `rank`, a flat face of the convex hull as `object_mesh_describe` ranks them; `facet` of `facet_part` | the other instances turn with it |
 | `object_set_brim_ears` | Brim Ears, on `object`, `instance` | `points` (bed positions, each with an optional `radius` within 0.1 to 100 mm), or `clear` | Auto-generate, with its angle and detection radius; moving an ear. The ears are the object's, stored in its coordinates, and take effect where its brim type is `painted` |
 | `object_paint` | the painting gizmo of `type`, on `object`, `instance` | `selector`, `action`, `state`, `only_where`, `mode`, `resolution_mm`, `max_new_triangles`, `dry_run` (see Painting by rule) | painting with the brush and the gizmo's own tools |
 | `object_measure` | Measure, on `objects` | none | everything |
-| `object_simplify` | Simplify Model, on a part: the one named, or an object's only one | none | the detail level or ratio, and Apply |
+| `object_simplify` | Simplify Model, on a part: the one named, or an object's only one | `target_ratio` or `target_facets`, `max_error_mm`: the decimation runs on the call's job thread, stops when the call is cancelled, and is applied as Apply applies it, keeping the painting when the Keep painting preference says so | the preview of the result |
 | `part_boolean` | Mesh Boolean, on `object` | none | the operation, the two parts, Delete input, and the button |
 
 ### Painting by rule

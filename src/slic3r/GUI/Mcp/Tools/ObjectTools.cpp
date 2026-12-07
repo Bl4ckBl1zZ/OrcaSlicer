@@ -24,6 +24,7 @@
 #include "slic3r/GUI/Mcp/McpPaths.hpp"
 #include "slic3r/GUI/Mcp/McpTargets.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/Mcp/MeshGeometry.hpp"
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/ActionRegistry.hpp"
@@ -55,6 +56,7 @@
 #include "slic3r/GUI/Selection.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/BrimEarsPoint.hpp"
 #include "libslic3r/Config.hpp"
@@ -67,6 +69,7 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/QuadricEdgeCollapse.hpp"
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/TextConfiguration.hpp"
 #include "libslic3r/TextureDisplacement.hpp"
@@ -87,6 +90,7 @@
 #include <cstring>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -330,6 +334,66 @@ json list_objects(const json& args)
     return out;
 }
 
+// object_transform's arguments beyond translate, rotate, scale and size, read and checked before anything changes.
+struct TransformExtras
+{
+    bool                  local = false;        // frame "local": translate and rotate along the target's own axes
+    std::optional<Vec3d>  axis;                 // rotate_axis, unit length, turned by angle (radians)
+    double                angle        = 0.;
+    bool                  about_origin = false; // turn an instance about its origin rather than its box's centre
+    bool                  reset_rotation = false, reset_scale = false, reset_mirror = false;
+    std::optional<double> z_min;                // where the lowest point goes; Auto Drop is turned off
+};
+
+TransformExtras transform_extras(const json& args)
+{
+    TransformExtras   out;
+    const std::string frame = arg_string(args, "frame", "world");
+    if (frame != "world" && frame != "local")
+        throw ToolFailure("frame is world or local", {{"code", "invalid_argument"}});
+    out.local = frame == "local";
+    if (args.contains("rotate_axis") != args.contains("angle_deg"))
+        throw ToolFailure("rotate_axis and angle_deg go together", {{"code", "invalid_argument"}});
+    if (args.contains("about") && !args.contains("rotate_axis"))
+        throw ToolFailure("about goes with rotate_axis", {{"code", "invalid_argument"}});
+    if (args.contains("rotate_axis")) {
+        const Vec3d axis = to_vec3(args["rotate_axis"], "rotate_axis");
+        if (axis.norm() < 1e-9)
+            throw ToolFailure("rotate_axis is zero: give the axis to turn about", {{"code", "invalid_argument"}});
+        out.axis         = Vec3d(axis.normalized());
+        out.angle        = Geometry::deg2rad(arg_double(args, "angle_deg", 0.));
+        out.about_origin = arg_string(args, "about", "center") == "origin";
+    }
+    for (const json& what : args.value("reset", json::array())) {
+        const std::string name = what.is_string() ? what.get<std::string>() : std::string();
+        if (name == "rotation")
+            out.reset_rotation = true;
+        else if (name == "scale")
+            out.reset_scale = true;
+        else if (name == "mirror")
+            out.reset_mirror = true;
+        else
+            throw ToolFailure("reset takes rotation, scale and mirror", {{"code", "invalid_argument"}});
+    }
+    if (args.contains("z_min")) {
+        if (arg_bool(args, "drop_to_bed", false))
+            throw ToolFailure("z_min sets the height; leave drop_to_bed out", {{"code", "invalid_argument"}});
+        out.z_min = arg_double(args, "z_min", 0.);
+    }
+    return out;
+}
+
+// The rotation about the bed's axes that turns by `extras`' angle about rotate_axis, which frame "local" reads along
+// `own`, the target's rotation now.
+Matrix3d axis_turn(const TransformExtras& extras, const Matrix3d& own)
+{
+    const Matrix3d turn = Eigen::AngleAxisd(extras.angle, *extras.axis).toRotationMatrix();
+    return extras.local ? Matrix3d(own * turn * own.transpose()) : turn;
+}
+
+// The rotation of a placement, its scale and mirror left out.
+Matrix3d rotation_of(const Transform3d& placement) { return Geometry::Transformation(placement).get_rotation_matrix().linear(); }
+
 // object_transform on an instance: written straight into the ModelInstance, then dropped, registered with
 // its plate and reloaded. Arguments are checked before anything changes.
 json transform_instance(Plater& plater, int oi, const json& args)
@@ -338,8 +402,11 @@ json transform_instance(Plater& plater, int oi, const json& args)
     const int    ii     = arg_int(args, "instance", 0);
     if (ii < 0 || ii >= int(object->instances.size()))
         throw ToolFailure("instance index out of range");
-    ModelInstance* inst     = object->instances[size_t(ii)];
-    const bool     absolute = arg_string(args, "mode", "relative") == "absolute";
+    ModelInstance*        inst     = object->instances[size_t(ii)];
+    const bool            absolute = arg_string(args, "mode", "relative") == "absolute";
+    const TransformExtras extras   = transform_extras(args);
+    if (args.contains("center_rel"))
+        throw ToolFailure("center_rel places a part in its object; an instance moves with translate or position");
 
     std::optional<Vec3d> translate, rotate, scale;
     if (args.contains("translate"))
@@ -367,11 +434,28 @@ json transform_instance(Plater& plater, int oi, const json& args)
     }
 
     plater.take_snapshot("Transform object");
+    if (extras.reset_rotation || extras.reset_scale || extras.reset_mirror) {
+        Geometry::Transformation reset = inst->get_transformation();
+        if (extras.reset_rotation)
+            reset.reset_rotation();
+        if (extras.reset_scale)
+            reset.reset_scaling_factor();
+        if (extras.reset_mirror)
+            reset.reset_mirror();
+        inst->set_transformation(reset);
+    }
+    // frame "local" reads translate and rotate along the instance's own axes, as it is turned now.
+    const Matrix3d own = rotation_of(inst->get_matrix());
     if (translate)
-        inst->set_offset(absolute || args.contains("position") ? *translate : Vec3d(inst->get_offset() + *translate));
+        inst->set_offset(absolute || args.contains("position") ?
+                             *translate :
+                             Vec3d(inst->get_offset() + (extras.local ? Vec3d(own * *translate) : *translate)));
     if (rotate) {
         if (absolute)
             inst->set_rotation(*rotate);
+        else if (extras.local)
+            inst->set_rotation(
+                Geometry::extract_euler_angles(Geometry::rotation_transform(inst->get_rotation()) * Geometry::rotation_transform(*rotate)));
         else {
             const Transform3d rot = Geometry::rotation_transform(*rotate) * Geometry::rotation_transform(inst->get_rotation());
             inst->set_rotation(Geometry::extract_euler_angles(rot));
@@ -379,20 +463,40 @@ json transform_instance(Plater& plater, int oi, const json& args)
     }
     if (scale)
         inst->set_scaling_factor(*scale);
+    if (extras.axis) {
+        // About the centre of the instance's box, which stays where it is, or about its origin.
+        const Vec3d before = object->instance_bounding_box(size_t(ii)).center();
+        inst->rotate(axis_turn(extras, rotation_of(inst->get_matrix())));
+        if (!extras.about_origin)
+            inst->set_offset(inst->get_offset() + before - object->instance_bounding_box(size_t(ii)).center());
+    }
     // The plate move is one more relative translate, after the others.
     inst->set_offset(inst->get_offset() + to_plate);
-    Ops::placed_instance(oi, ii, arg_bool(args, "drop_to_bed", true));
-    return {{"object", oi},
-            {"instance", ii},
-            {"offset", vec3(inst->get_offset())},
-            {"scale", vec3(inst->get_scaling_factor())},
-            {"plate", plates.find_instance(oi, ii)}};
+    if (extras.z_min) {
+        // A height of its own, which Auto Drop would undo.
+        object->auto_drop = false;
+        object->invalidate_bounding_box();
+        inst->set_offset(inst->get_offset() + Vec3d(0., 0., *extras.z_min - object->get_instance_min_z(size_t(ii))));
+    }
+    Ops::placed_instance(oi, ii, !extras.z_min && arg_bool(args, "drop_to_bed", true));
+    json out{{"object", oi},
+             {"instance", ii},
+             {"offset", vec3(inst->get_offset())},
+             {"scale", vec3(inst->get_scaling_factor())},
+             {"plate", plates.find_instance(oi, ii)}};
+    if (extras.axis || extras.reset_rotation || extras.local)
+        out["rotation_deg"] = degrees(inst->get_rotation());
+    if (extras.z_min)
+        out["auto_drop"] = false;
+    return out;
 }
 
 // object_transform on a part: the Object manipulation panel's path with the part selected, so do_move(),
 // do_rotate() and do_scale() write the part, drop the object (Auto Drop), register its instances
 // with their plates and update the object list. Translate and rotate are along the bed's axes on
-// instance 0, scale and size along the part's own axes. The part is one resolve_targets() checked.
+// instance 0 (along the part's own with frame "local"), scale and size along the part's own axes. What the panel has
+// no field for, an absolute rotation, a reset and z_min, is written into the part afterwards, as an instance's
+// placement is. The part is one resolve_targets() checked.
 json transform_part(Plater& plater, int oi, const json& args)
 {
     ModelObject* object = plater.model().objects[size_t(oi)];
@@ -404,9 +508,12 @@ json transform_part(Plater& plater, int oi, const json& args)
         throw ToolFailure("a part belongs to its object and moves on every instance; leave instance out");
     if (args.contains("plate"))
         throw ToolFailure("plate moves an instance; leave part out");
-    const bool absolute = arg_string(args, "mode", "relative") == "absolute";
-    if (absolute && args.contains("rotate"))
-        throw ToolFailure("rotate a part relative to its current rotation (mode \"relative\")");
+    const bool            absolute = arg_string(args, "mode", "relative") == "absolute";
+    const TransformExtras extras   = transform_extras(args);
+    if (extras.axis && extras.about_origin)
+        throw ToolFailure("a part turns about its centre; leave about out");
+    if (args.contains("center_rel") && (args.contains("translate") || args.contains("position")))
+        throw ToolFailure("give center_rel, translate or position, one of them");
     ModelVolume* volume = object->volumes[size_t(vi)];
     GLCanvas3D&  canvas = require_prepare_scene(plater);
 
@@ -416,9 +523,17 @@ json transform_part(Plater& plater, int oi, const json& args)
         translate     = absolute ? Vec3d(t - part_position(*object, *volume)) : t;
     } else if (args.contains("position")) {
         translate = Vec3d(to_vec3(args["position"], "position") - part_position(*object, *volume));
+    } else if (args.contains("center_rel")) {
+        // Fractions across the object's box on instance 0, as part_add takes them.
+        const BoundingBoxf3 box = object->instance_bounding_box(std::size_t(0));
+        translate = Vec3d(box.min + to_vec3(args["center_rel"], "center_rel").cwiseProduct(box.size()) - part_position(*object, *volume));
     }
-    if (args.contains("rotate"))
-        rotate = to_vec3(args["rotate"], "rotate") * Geometry::deg2rad(1.0);
+    // An absolute rotation is the part's own in its object, which the panel cannot set: written into the part below.
+    std::optional<Vec3d> rotate_to;
+    if (args.contains("rotate") && absolute)
+        rotate_to = Vec3d(to_vec3(args["rotate"], "rotate") * Geometry::deg2rad(1.0));
+    else if (args.contains("rotate"))
+        rotate = Vec3d(to_vec3(args["rotate"], "rotate") * Geometry::deg2rad(1.0));
     // Factors on the current scale, as the panel's change_scale_value() and change_size_value()
     // compute them: Selection::scale() multiplies a part's scale whatever the transformation type.
     if (args.contains("scale"))
@@ -431,14 +546,25 @@ json transform_part(Plater& plater, int oi, const json& args)
     if (!sel.is_single_volume_or_modifier())
         throw ToolFailure("part " + std::to_string(vi) + " of object " + std::to_string(oi) + " could not be selected");
     plater.take_snapshot("Transform part", UndoRedo::SnapshotType::GizmoAction);
+    // A height of its own, which Auto Drop would undo once the part moves.
+    if (extras.z_min)
+        object->auto_drop = false;
+    const TransformationType along(extras.local ? TransformationType::Local_Relative_Joint : TransformationType::World_Relative_Joint);
     if (translate) {
         sel.setup_cache();
-        sel.translate(*translate, TransformationType::World_Relative_Joint);
+        sel.translate(*translate, along);
         canvas.do_move("");
     }
     if (rotate) {
         sel.setup_cache();
-        sel.rotate(*rotate, TransformationType::World_Relative_Joint);
+        sel.rotate(*rotate, along);
+        canvas.do_rotate("");
+    }
+    if (extras.axis) {
+        // About the part's centre, as the panel turns it.
+        const Matrix3d own = rotation_of(object->instances.front()->get_matrix() * volume->get_matrix());
+        sel.setup_cache();
+        sel.rotate(Geometry::extract_euler_angles(axis_turn(extras, own)), TransformationType::World_Relative_Joint);
         canvas.do_rotate("");
     }
     if (scale) {
@@ -446,7 +572,80 @@ json transform_part(Plater& plater, int oi, const json& args)
         sel.scale(*scale, TransformationType::Local_Relative_Joint);
         canvas.do_scale("");
     }
-    return {{"object", oi}, {"part", vi}, {"size", vec3(part_size(*volume))}, {"part_info", volume_info(*volume, size_t(vi))}};
+    if (rotate_to || extras.reset_rotation || extras.reset_scale || extras.reset_mirror || extras.z_min) {
+        Geometry::Transformation placement = volume->get_transformation();
+        if (rotate_to)
+            placement.set_rotation(*rotate_to);
+        if (extras.reset_rotation)
+            placement.reset_rotation();
+        if (extras.reset_scale)
+            placement.reset_scaling_factor();
+        if (extras.reset_mirror)
+            placement.reset_mirror();
+        volume->set_transformation(placement);
+        if (extras.z_min) {
+            // The part's lowest point on instance 0 to z_min, moved along the bed's Z in the object's frame.
+            const ModelInstance& first = *object->instances.front();
+            const double         low   = volume->mesh().transformed_bounding_box(first.get_matrix() * volume->get_matrix()).min.z();
+            volume->set_offset(volume->get_offset() + Vec3d(first.get_matrix_no_offset().inverse() * Vec3d(0., 0., *extras.z_min - low)));
+        }
+        object->invalidate_bounding_box();
+        if (object->auto_drop)
+            object->ensure_on_bed();
+        plater.changed_object(oi);
+    }
+    json out{{"object", oi}, {"part", vi}, {"size", vec3(part_size(*volume))}, {"part_info", volume_info(*volume, size_t(vi))}};
+    if (extras.z_min)
+        out["auto_drop"] = false;
+    return out;
+}
+
+// Whether an object_transform call names its targets by the lists (objects, instances, parts or their ids), which take
+// several.
+bool several_targets(const json& args)
+{
+    for (const char* key : {"objects", "object_ids", "instances", "instance_ids", "parts", "part_ids"})
+        if (args.contains(key))
+            return true;
+    return false;
+}
+
+// object_transform on several targets, each as one target's call transforms it, in one undo step: the parts first, then
+// the instances, then the objects' instances (`instance`, default 0). UI thread.
+json transform_several(Plater& plater, const json& args)
+{
+    const Ops::Outcome<Targets> found = resolve_targets(plater.model(), nullptr, args, kObjects | kInstances | kParts, false);
+    if (!found)
+        throw refused(found.refusal());
+    const Targets& targets = found.value();
+    json           call    = args;
+    for (const char* key : {"objects", "object_ids", "instances", "instance_ids", "parts", "part_ids", "object", "object_id", "part",
+                            "part_id", "instance_id"})
+        call.erase(key);
+    Plater::SingleSnapshot single(&plater);
+    json                   results = json::array();
+    Targets                moved;
+    for (const auto& [o, p] : targets.parts) {
+        json one      = call;
+        one["object"] = o;
+        one["part"]   = p;
+        one.erase("instance");
+        results.push_back(transform_part(plater, o, one));
+        moved.parts.emplace_back(o, p);
+    }
+    std::vector<std::pair<int, int>> instances = targets.instances;
+    for (int o : targets.objects)
+        instances.emplace_back(o, arg_int(args, "instance", 0));
+    for (const auto& [o, i] : instances) {
+        json one        = call;
+        one["object"]   = o;
+        one["instance"] = i;
+        results.push_back(transform_instance(plater, o, one));
+        moved.instances.emplace_back(o, i);
+    }
+    json reply       = targets_reply(plater.model(), moved);
+    reply["results"] = std::move(results);
+    return reply;
 }
 
 // An arrange or Fill bed the call started, and what its reply compares with once the job is done.
@@ -459,6 +658,7 @@ struct ArrangeStart
     int                                   fill_object = -1;
     bool                                  copies      = false;
     std::size_t                           before      = 0;         // the fill object's instances, or the objects for copies
+    json                                  brought;                 // include_off_plate: the instances moved onto the plate
 };
 
 std::set<std::pair<int, std::string>> shown_notifications(Plater& plater)
@@ -484,6 +684,8 @@ ArrangeStart start_arrange(Plater& plater, const json& args)
         throw ToolFailure("fill_object fills the object's own plate; leave plates out");
     if (!fill && args.contains("fill_with"))
         throw ToolFailure("fill_with goes with fill_object");
+    if (args.contains("include_off_plate") && (fill || !args.contains("plates") || args.value("plates", json()) == "all"))
+        throw ToolFailure("include_off_plate goes with one plate: plates \"current\" or an index");
     if (const std::optional<Ops::Refusal> refusal = Ops::arrange_refusal({}))
         throw refused(*refusal);
     int plate = -1; // every unlocked plate
@@ -515,10 +717,14 @@ ArrangeStart start_arrange(Plater& plater, const json& args)
     // Applied and saved as the panel does, once the call is known to go ahead.
     GLCanvas3D::ArrangeSettings& settings = canvas.get_arrange_settings();
     start.note                            = apply_arrange_args(settings, args);
-    if (args.contains("spacing") || args.contains("rotate") || args.contains("multi_material"))
+    if (args.contains("avoid_calibration_region"))
+        settings.avoid_extrusion_cali_region = arg_bool(args, "avoid_calibration_region", true);
+    if (args.contains("spacing") || args.contains("rotate") || args.contains("multi_material") || args.contains("avoid_calibration_region"))
         canvas.store_arrange_settings();
     start.settings              = arrange_settings_json(settings);
     start.settings["by_object"] = settings.is_seq_print;
+    if (args.contains("avoid_calibration_region"))
+        start.settings["avoid_calibration_region"] = settings.avoid_extrusion_cali_region;
 
     // A plate whose print sequence differs from the project's is arranged with automatic spacing on
     // its own (init_arrange_params()), and left alone by the all-plates arrange (prepare_all()).
@@ -543,6 +749,27 @@ ArrangeStart start_arrange(Plater& plater, const json& args)
         else
             plater.fill_bed_with_instances();
     } else {
+        if (arg_bool(args, "include_off_plate", false)) {
+            // Instances on no plate go to this plate's centre first, so that the plate's arrange takes them.
+            const Vec3d center = plates.get_plate(plate)->get_build_volume().center();
+            start.brought      = json::array();
+            for (std::size_t o = 0; o < objects.size(); ++o)
+                for (std::size_t i = 0; i < objects[o]->instances.size(); ++i) {
+                    bool on_plate = false;
+                    for (int p = 0; p < plates.get_plate_count() && !on_plate; ++p)
+                        on_plate = plates.get_plate(p)->intersect_instance(int(o), int(i));
+                    if (on_plate)
+                        continue;
+                    if (start.brought.empty())
+                        plater.take_snapshot("Bring onto plate");
+                    const Vec3d    at       = objects[o]->instance_bounding_box(i).center();
+                    ModelInstance& instance = *objects[o]->instances[i];
+                    instance.set_offset(instance.get_offset() + Vec3d(center.x() - at.x(), center.y() - at.y(), 0.));
+                    objects[o]->invalidate_bounding_box();
+                    Ops::placed_instance(int(o), int(i), true);
+                    start.brought.push_back({o, i});
+                }
+        }
         Ops::ArrangeArgs arrange;
         if (plate >= 0)
             arrange.plate = plate;
@@ -593,7 +820,100 @@ json arrange_reply(Plater& plater, const ArrangeStart& start)
         out["notifications"] = std::move(notes);
     if (!start.note.empty())
         out["note"] = start.note;
+    if (!start.brought.is_null())
+        out["brought"] = start.brought;
     return out;
+}
+
+// What part_add sets on the new part besides its shape and place, checked before anything changes.
+struct PartExtras
+{
+    std::string                    name;
+    std::optional<int>             filament;
+    DynamicPrintConfig             settings;
+    std::optional<ModelVolumeType> subtype;
+};
+
+PartExtras part_extras(const json& args, ModelVolumeType type)
+{
+    PartExtras extras;
+    extras.name = arg_string(args, "name");
+    if (args.contains("name") && extras.name.empty())
+        throw ToolFailure("name must not be empty");
+    const int filaments = wxGetApp().filaments_cnt();
+    if (args.contains("filament")) {
+        if (type != ModelVolumeType::MODEL_PART && type != ModelVolumeType::PARAMETER_MODIFIER)
+            throw ToolFailure("Only a part or a modifier takes a filament");
+        const int filament = arg_int(args, "filament", 0);
+        if (filament < 0 || filament > filaments)
+            throw ToolFailure("filament must be 0 (the object's) to " + std::to_string(filaments));
+        extras.filament = filament;
+    }
+    if (args.contains("settings")) {
+        const json& settings = args["settings"];
+        if (!settings.is_object())
+            throw ToolFailure("settings must be an object of setting keys and values");
+        const std::vector<std::string> taken = target_options("part", filaments);
+        for (auto it = settings.begin(); it != settings.end(); ++it) {
+            if (it.key() == "extruder")
+                throw ToolFailure("Give the part's filament with filament");
+            if (std::find(taken.begin(), taken.end(), it.key()) == taken.end())
+                throw ToolFailure(untaken_setting_error(it.key(), "part", filaments));
+            const std::string value = to_config_string(it.value(), it.key());
+            try {
+                extras.settings.set_deserialize_strict(it.key(), value);
+            } catch (const std::exception&) {
+                throw ToolFailure("\"" + value + "\" is not a value of " + it.key());
+            }
+        }
+    }
+    if (args.contains("subtype")) {
+        if (!is_precise_seam(type))
+            throw ToolFailure("subtype goes with the type precise_seam");
+        const ModelVolumeType subtype = precise_seam_subtype(arg_string(args, "subtype"));
+        if (subtype == ModelVolumeType::INVALID)
+            throw ToolFailure("subtype must be center, left, right, enforced, blocked or neutral");
+        extras.subtype = subtype;
+    }
+    return extras;
+}
+
+// Sets part_add's name, filament, settings and seam subtype on the new part, as the object list's rename, Change
+// Filament, settings and Precise Seam Type do, inside the call's one undo step. UI thread.
+void apply_part_extras(Plater& plater, int oi, ModelVolume& volume, const PartExtras& extras)
+{
+    ModelObject&         object = *plater.model().objects[std::size_t(oi)];
+    ObjectList*          list   = wxGetApp().obj_list();
+    ObjectDataViewModel& rows   = *list->GetModel();
+    const auto           row    = [&]() {
+        const int model_index = int(std::find(object.volumes.begin(), object.volumes.end(), &volume) - object.volumes.begin());
+        return rows.GetItemByVolumeId(oi, rows.get_real_volume_index_in_ui(oi, model_index));
+    };
+    if (!extras.name.empty()) {
+        volume.name = extras.name;
+        if (const wxDataViewItem item = row(); item.IsOk())
+            rows.SetName(from_u8(extras.name), item);
+    }
+    if (!extras.settings.empty()) {
+        for (const std::string& key : extras.settings.keys())
+            volume.config.set_key_value(key, extras.settings.option(key)->clone());
+        list->object_config_options_changed(ObjectVolumeID{&object, &volume}, nullptr);
+        plater.changed_object(oi);
+    }
+    if (extras.filament) {
+        wxDataViewItemArray items;
+        items.Add(row());
+        if (!items[0].IsOk())
+            throw ToolFailure("The part was added but has no row in the object list to set its filament");
+        list->set_extruder_for_items(items, *extras.filament);
+    }
+    if (extras.subtype) {
+        const int model_index = int(std::find(object.volumes.begin(), object.volumes.end(), &volume) - object.volumes.begin());
+        Targets   part;
+        part.parts.emplace_back(oi, model_index);
+        if (const Ops::Outcome<Targets> changed = Ops::change_part_type({part, volume.type(), extras.subtype}); !changed)
+            throw refused(changed.refusal());
+    }
 }
 
 // The object list's name of a part_add shape, which its menus and the Primitive size dialog use;
@@ -620,10 +940,23 @@ json add_part(Plater& plater, int oi, const json& args)
     if (args.contains("shape") == args.contains("path"))
         throw ToolFailure("Give shape or path");
     const std::string   shape = arg_string(args, "shape");
+    // A slab is a cube under the object, by default 1.5 times its footprint and half its height.
+    const bool          slab      = shape == "slab";
+    const std::string   primitive = slab ? "cube" : shape;
+    const std::string   fit       = arg_string(args, "fit");
     std::vector<double> size;
     wxArrayString       files;
+    if (!fit.empty() && fit != "object_xy")
+        throw ToolFailure("fit must be object_xy");
+    if (!fit.empty() && primitive != "cube")
+        throw ToolFailure("fit goes with the shape cube or slab");
+    if (args.contains("margin") && fit.empty())
+        throw ToolFailure("margin goes with fit");
+    const double margin = arg_double(args, "margin", 0.);
+    if (margin < 0.)
+        throw ToolFailure("margin must be 0 or more");
     if (!shape.empty())
-        size = part_shape_size(shape, args.value("size", json()));
+        size = part_shape_size(primitive, args.value("size", json()));
     else {
         if (args.contains("size"))
             throw ToolFailure("size goes with shape; a file's part keeps the file's size");
@@ -636,15 +969,37 @@ json add_part(Plater& plater, int oi, const json& args)
             throw ToolFailure("SVG parts come from object_add_svg (a part of the selected object) or the SVG gizmo");
         files.Add(from_path(*file));
     }
+    if (args.contains("position") && args.contains("center_rel"))
+        throw ToolFailure("give position or center_rel, not both");
     std::optional<Vec3d> position;
     if (args.contains("position"))
         position = to_vec3(args["position"], "position");
+    std::optional<Vec3d> rotation;
+    if (args.contains("rotation"))
+        rotation = to_vec3(args["rotation"], "rotation");
     ModelObject* object = objects[size_t(oi)];
     // Adding a shape folds instance 0's transformation into the parts, which other instances
     // would not follow.
     if (object->instances.size() > 1)
         throw ToolFailure("object " + std::to_string(oi) + " has " + std::to_string(object->instances.size()) +
                           " instances; add the part before adding instances");
+    const PartExtras extras = part_extras(args, type);
+
+    // Sizes and places measured on the object as it is before the part is added.
+    const BoundingBoxf3 object_box = object->instance_bounding_box(std::size_t(0));
+    const Vec3d         footprint  = object_box.size();
+    if (slab && size.empty())
+        size = {1.5 * footprint.x(), 1.5 * footprint.y(), 0.5 * footprint.z()};
+    if (!fit.empty()) {
+        const double height = size.size() == 3 ? size[2] : footprint.z();
+        size                = {footprint.x() + 2. * margin, footprint.y() + 2. * margin, height};
+        if (size[0] <= 0. || size[1] <= 0. || size[2] <= 0.)
+            throw ToolFailure("The object's footprint has no size to fit");
+    }
+    if (args.contains("center_rel"))
+        position = object_box.min + to_vec3(args["center_rel"], "center_rel").cwiseProduct(footprint);
+    else if (!position && (slab || !fit.empty()))
+        position = Vec3d(object_box.center().x(), object_box.center().y(), slab ? 0.5 * size[2] : object_box.center().z());
     GLCanvas3D& canvas = require_prepare_scene(plater);
 
     // The menu's functions add to the object selected in the object list.
@@ -662,7 +1017,7 @@ json add_part(Plater& plater, int oi, const json& args)
         if (!error.empty())
             throw ToolFailure("The file could not be loaded: " + error);
     } else
-        list->load_generic_subobject(shape_type_name(shape), type, Ops::Prompts::Skip, size);
+        list->load_generic_subobject(shape_type_name(primitive), type, Ops::Prompts::Skip, size);
     const auto added = std::find_if(object->volumes.begin(), object->volumes.end(),
                                     [&before](const ModelVolume* v) { return before.count(v) == 0; });
     if (added == object->volumes.end())
@@ -678,8 +1033,19 @@ json add_part(Plater& plater, int oi, const json& args)
         sel.translate(*position - part_position(*object, *volume), TransformationType::World_Relative_Joint);
         canvas.do_move("");
     }
-    const auto vi = std::size_t(std::find(object->volumes.begin(), object->volumes.end(), volume) - object->volumes.begin());
-    return {{"object", oi}, {"part", vi}, {"part_count", object->volumes.size()}, {"part_info", volume_info(*volume, vi)}};
+    if (rotation) {
+        // Written after the move, which writes back the rotation the canvas shows.
+        volume->set_rotation(*rotation * (PI / 180.));
+        object->invalidate_bounding_box();
+        plater.changed_object(oi);
+    }
+    apply_part_extras(plater, oi, *volume, extras);
+    const auto  vi    = std::size_t(std::find(object->volumes.begin(), object->volumes.end(), volume) - object->volumes.begin());
+    json        reply = {{"object", oi}, {"part", vi}, {"part_count", object->volumes.size()}, {"part_info", volume_info(*volume, vi)}};
+    const Transform3d world = object->instances.front()->get_matrix() * volume->get_matrix();
+    reply["box"]            = box_json(volume->mesh().transformed_bounding_box(world));
+    reply["object_box"]     = box_json(object->instance_bounding_box(std::size_t(0)));
+    return reply;
 }
 
 // An object's height range modifiers as object_list and object_set_height_ranges report them:
@@ -1216,6 +1582,118 @@ AppActionRunResult rename_command(const json& args)
     return menu_reply(targets_reply(plater.model(), target));
 }
 
+// Where object_set_instances and object_clone put the copies they add, instead of over the source: spread out beside it
+// (spacing), or at given places (positions), the source too with move_source.
+struct CopyPlacement
+{
+    std::optional<double> spacing;
+    json                  positions; // [{position: [x, y], rotate_z_deg}], or null
+    bool                  move_source = false;
+
+    bool any() const { return spacing || !positions.is_null(); }
+};
+
+CopyPlacement copy_placement(const json& args)
+{
+    CopyPlacement how;
+    if (args.contains("spacing") && args.contains("positions"))
+        throw ToolFailure("give spacing or positions, not both");
+    if (args.contains("spacing")) {
+        how.spacing = arg_double(args, "spacing", 0.);
+        if (*how.spacing < 0.)
+            throw ToolFailure("spacing must be 0 or more");
+    }
+    if (args.contains("positions")) {
+        how.positions = args["positions"];
+        if (!how.positions.is_array() || how.positions.empty())
+            throw ToolFailure("positions must be a list of {position: [x, y], rotate_z_deg}");
+        for (const json& place : how.positions) {
+            const json position = place.is_object() ? place.value("position", json()) : json();
+            if (!position.is_array() || position.size() != 2 || !position[0].is_number() || !position[1].is_number() ||
+                (place.contains("rotate_z_deg") && !place["rotate_z_deg"].is_number()))
+                throw ToolFailure("each of positions is {position: [x, y] mm, rotate_z_deg}");
+        }
+    }
+    how.move_source = arg_bool(args, "move_source", false);
+    if (how.move_source && how.positions.is_null())
+        throw ToolFailure("move_source goes with positions");
+    return how;
+}
+
+// Moves the copies (object, instance) as `how` says, `source` being what they copy; the copies at the end of positions
+// that has fewer places stay where they are. Returns where each one went: [{object, instance, position, on_bed}].
+// UI thread, inside the call's undo step.
+json place_copies(Plater& plater, const std::vector<std::pair<int, int>>& copies, std::pair<int, int> source, const CopyPlacement& how)
+{
+    const ModelObjectPtrs& objects = plater.model().objects;
+    const auto             box_of  = [&objects](int o, int i) {
+        const BoundingBoxf3 box = objects[std::size_t(o)]->instance_bounding_box(std::size_t(i));
+        return BoundingBoxf(Vec2d(box.min.x(), box.min.y()), Vec2d(box.max.x(), box.max.y()));
+    };
+    const auto shift = [&objects](int o, int i, const Vec2d& by) {
+        ModelInstance& instance = *objects[std::size_t(o)]->instances[std::size_t(i)];
+        instance.set_offset(instance.get_offset() + Vec3d(by.x(), by.y(), 0.));
+        objects[std::size_t(o)]->invalidate_bounding_box();
+    };
+    json placed = json::array();
+    const auto report = [&](int o, int i, bool on_bed) {
+        placed.push_back({{"object", o},
+                          {"instance", i},
+                          {"position", vec3(objects[std::size_t(o)]->instances[std::size_t(i)]->get_offset())},
+                          {"on_bed", on_bed}});
+    };
+    if (how.spacing) {
+        PartPlateList& plates = plater.get_partplate_list();
+        int            plate  = plates.find_instance(source.first, source.second);
+        if (plate < 0)
+            plate = plates.get_curr_plate_index();
+        const BoundingBoxf3 volume = plates.get_plate(plate)->get_build_volume();
+        const BoundingBoxf  bed(Vec2d(volume.min.x(), volume.min.y()), Vec2d(volume.max.x(), volume.max.y()));
+        // What stands anywhere, but the copies being placed; the bed's excluded areas count as standing there.
+        std::vector<BoundingBoxf> standing;
+        for (std::size_t o = 0; o < objects.size(); ++o)
+            for (std::size_t i = 0; i < objects[o]->instances.size(); ++i)
+                if (std::find(copies.begin(), copies.end(), std::make_pair(int(o), int(i))) == copies.end())
+                    standing.push_back(box_of(int(o), int(i)));
+        std::vector<BoundingBoxf> on_bed = standing;
+        for (const BoundingBoxf3& area : plates.get_plate(plate)->get_exclude_areas())
+            on_bed.emplace_back(Vec2d(area.min.x(), area.min.y()), Vec2d(area.max.x(), area.max.y()));
+        // Copies that do not fit go behind every plate, in rows as wide as the plates.
+        const BoundingBoxf3&      all = plates.get_bounding_box();
+        MeshGeometry::FreeSpotPlacer placer(*how.spacing, bed, std::move(on_bed), std::move(standing),
+                                            Vec2d(all.min.x(), all.max.y() + std::max(*how.spacing, 10.)), all.size().x());
+        const BoundingBoxf from = box_of(source.first, source.second);
+        for (const auto& [o, i] : copies) {
+            const BoundingBoxf               box  = box_of(o, i);
+            const MeshGeometry::FreeSpotPlacer::Spot spot = placer.place(BoundingBoxf(from.min, from.min + box.size()));
+            shift(o, i, spot.min - box.min);
+            Ops::placed_instance(o, i, false);
+            report(o, i, spot.on_bed);
+        }
+        return placed;
+    }
+    std::vector<std::pair<int, int>> moved = copies;
+    if (how.move_source)
+        moved.insert(moved.begin(), source);
+    const Geometry::Transformation turned_from = objects[std::size_t(source.first)]->instances[std::size_t(source.second)]->get_transformation();
+    for (std::size_t k = 0; k < moved.size() && k < how.positions.size(); ++k) {
+        const auto [o, i]   = moved[k];
+        const json& place   = how.positions[k];
+        ModelInstance& inst = *objects[std::size_t(o)]->instances[std::size_t(i)];
+        if (place.contains("rotate_z_deg")) {
+            // Turned about Z from the source's rotation as it was.
+            inst.set_transformation(turned_from);
+            inst.rotate(Matrix3d(Eigen::AngleAxisd(place["rotate_z_deg"].get<double>() * PI / 180., Vec3d::UnitZ()).toRotationMatrix()));
+            objects[std::size_t(o)]->invalidate_bounding_box();
+        }
+        const BoundingBoxf box = box_of(o, i);
+        shift(o, i, Vec2d(place["position"][0].get<double>(), place["position"][1].get<double>()) - box.center());
+        Ops::placed_instance(o, i, true);
+        report(o, i, true);
+    }
+    return placed;
+}
+
 // object_set_instances: the object the call names, else the one selected, or the object of the selected instance or
 // part, as the item reads it. A call with no arguments asks for the count in the item's dialog; delta is the
 // toolbar's + and -.
@@ -1241,9 +1719,27 @@ AppActionRunResult instances_command(const json& args)
             return menu_refused(*refusal);
         plater.set_number_of_copies();
     } else {
-        const int count = args.contains("count") ? args.at("count").get<int>() : int(had) + args.at("delta").get<int>();
+        const CopyPlacement how   = copy_placement(args);
+        const int           count = args.contains("count") ? args.at("count").get<int>() : int(had) + args.at("delta").get<int>();
+        if (how.any() && std::size_t(count) <= had && !how.move_source)
+            throw ToolFailure("spacing and positions place the instances added; this call adds none");
+        // The new instances and their places are one undo step.
+        std::optional<Plater::SingleSnapshot> single;
+        if (how.any())
+            single.emplace(&plater);
         if (const Ops::Outcome<Ops::InstanceCount> set = Ops::set_instance_count({object, count}); !set)
             return menu_refused(set.refusal());
+        if (how.any()) {
+            std::vector<std::pair<int, int>> added;
+            for (std::size_t i = had; i < plater.model().objects[std::size_t(object)]->instances.size(); ++i)
+                added.emplace_back(object, int(i));
+            json placed = place_copies(plater, added, {object, 0}, how);
+            json reply         = targets_reply(plater.model(), found.value());
+            reply["object"]    = object;
+            reply["instances"] = plater.model().objects[std::size_t(object)]->instances.size();
+            reply["placed"]    = std::move(placed);
+            return menu_reply(reply);
+        }
     }
     json reply         = targets_reply(plater.model(), found.value());
     reply["object"]    = object;
@@ -1474,6 +1970,13 @@ AppActionRunResult scale_to_fit_command(const json& args)
     const Ops::Outcome<Targets> found  = resolve_targets(plater.model(), prepare_selection(args), args, kObjects | kInstances, false);
     if (!found)
         return menu_info(found.refusal());
+    const double margin = arg_double(args, "margin", 0.);
+    if (margin < 0.)
+        throw ToolFailure("margin must be 0 or more");
+    // The fit and the margin are one undo step.
+    std::optional<Plater::SingleSnapshot> single;
+    if (margin > 0.)
+        single.emplace(&plater);
     if (const Ops::Outcome<Ops::Done> fitted = Ops::scale_to_fit(found.value()); !fitted)
         return menu_info(fitted.refusal());
     const Model& model = plater.model();
@@ -1481,6 +1984,32 @@ AppActionRunResult scale_to_fit_command(const json& args)
     for (int object : found.value().objects)
         for (std::size_t i = 0; i < model.objects[std::size_t(object)]->instances.size(); ++i)
             instances.emplace_back(object, int(i));
+    if (margin > 0.) {
+        // Each instance shrinks about its box's centre until it is `margin` inside the bed on X and Y.
+        PartPlateList& plates = plater.get_partplate_list();
+        for (const auto& [object, instance] : instances) {
+            ModelObject&  o     = *model.objects[std::size_t(object)];
+            int           plate = plates.find_instance(object, instance);
+            const BoundingBoxf3 bed = plates.get_plate(plate >= 0 ? plate : plates.get_curr_plate_index())->get_build_volume();
+            const BoundingBoxf3 box = o.instance_bounding_box(std::size_t(instance));
+            const Vec3d         size = box.size();
+            double factor = 1.;
+            if (size.x() > 0.)
+                factor = std::min(factor, (bed.size().x() - 2. * margin) / size.x());
+            if (size.y() > 0.)
+                factor = std::min(factor, (bed.size().y() - 2. * margin) / size.y());
+            if (factor <= 0. || factor >= 1.)
+                continue; // a margin wider than half the bed is left out
+            ModelInstance& inst   = *o.instances[std::size_t(instance)];
+            const Vec3d    center = box.center();
+            inst.set_scaling_factor(inst.get_scaling_factor() * factor);
+            o.invalidate_bounding_box();
+            const Vec3d moved = o.instance_bounding_box(std::size_t(instance)).center();
+            inst.set_offset(inst.get_offset() + Vec3d(center.x() - moved.x(), center.y() - moved.y(), 0.));
+            o.invalidate_bounding_box();
+            Ops::placed_instance(object, instance, true);
+        }
+    }
     json scales = json::array();
     for (const auto& [object, instance] : instances)
         scales.push_back({{"object", object},
@@ -1772,14 +2301,20 @@ void register_object_menu_commands(CommandCatalog& catalog)
         "Give an object this many instances (count), as Set Number of Instances does, or one more or one fewer (delta 1 "
         "or -1), as the toolbar's + and - do: the object named, else the one selected in the Prepare view, or the object "
         "of the selected instance or part. With no arguments the dialog asks for the count (`blocked_by_dialog`). New "
-        "instances overlap; arrange afterwards. One undo step; the object is selected. Reply: the object (objects, "
-        "object) and instances, how many it has.",
+        "instances overlap; arrange afterwards, or give spacing: each new one goes to the free spot nearest to instance 0 "
+        "on its plate, that far from what stands there, else behind the plates. positions puts them at `[x, y]` instead, "
+        "each turned by `rotate_z_deg` from instance 0's rotation; with move_source the first place is instance 0's. One "
+        "undo step; the object is selected. Reply: the object (objects, object) and instances, how many it has, and with "
+        "spacing or positions where each went (placed: [`{object, instance, position, on_bed}`]).",
         with_targets(object_schema({{"count", {{"type", "integer"},
                                                {"minimum", 1},
                                                {"description", "The total number of instances, up to 1000, in place of the dialog."}}},
                                     {"delta", {{"type", "integer"},
                                                {"enum", {1, -1}},
-                                               {"description", "1 adds an instance and -1 removes one, as the toolbar's + and - do."}}}}),
+                                               {"description", "1 adds an instance and -1 removes one, as the toolbar's + and - do."}}},
+                                    {"spacing", {{"type", "number"}, {"minimum", 0}, {"description", "mm: spread the new ones out this far apart."}}},
+                                    {"positions", array_prop({{"type", "object"}}, "`[{position: [x, y], rotate_z_deg}]`: where the new ones go.")},
+                                    {"move_source", prop("boolean", "positions: the first place is instance 0's.")}}),
                      kObjects, true),
         json::array({action("obj_set_instances", L("Set Number of Instances"), object_section, "instance_add", json::object(),
                             "Give the selected object the number of instances the dialog asks for, in one undo step; "
@@ -1958,9 +2493,11 @@ void register_object_menu_commands(CommandCatalog& catalog)
             "object_scale_to_fit", L("Scale to Fit Print Volume"),
             "Scale objects as one to fit the current plate's print volume and move them into it, as Scale to build volume does: "
             "those named, else the objects and instances selected in the Prepare view. Cut objects and a bed of another shape "
-            "than a rectangle or a circle are refused. One undo step; the targets are left selected. Reply: what it scaled "
+            "than a rectangle or a circle are refused. margin then shrinks each instance about its centre until it is that "
+            "far inside the bed's edges. One undo step; the targets are left selected. Reply: what it scaled "
             "(objects, instances) and each instance's scale (scales: [`{object, instance, scale}`]).",
-            with_targets(object_schema({}), kObjects, false),
+            with_targets(object_schema({{"margin", {{"type", "number"}, {"minimum", 0}, {"description", "mm to keep clear of the bed's edges."}}}}),
+                         kObjects, false),
             json::array({action("obj_fit_volume", L("Scale to Fit Print Volume"), object_section, "", json::object(),
                                 "Scale the selection to fit the print volume.")}),
             scale_to_fit_command))));
@@ -1979,21 +2516,37 @@ void register_object_menu_commands(CommandCatalog& catalog)
             "and objects named none of which can be turned (not printable, or on a locked plate) are refused. A selection of "
             "objects that are not printable, none on a locked plate, leaves the job to turn every other object, as the "
             "toolbar's does. "
-            "Waits for the job to end. One undo step; objects named are left selected. Reply: the objects it turned (objects) "
-            "and the rotation of each instance it turned (rotations: [`{object, instance, rotation_deg}`]).",
-            with_targets(object_schema({{"plates", array_prop({{"type", "integer"}}, "Plate indices: orient the objects that stand on them.")}}),
+            "Waits for the job to end. One undo step; objects named are left selected. goal picks what the job minimises for "
+            "this call alone: min_support (the overhang area, its default) or min_volume (the support volume). Reply: the "
+            "objects it turned (objects) and the rotation of each instance it turned (rotations: [`{object, instance, rotation_deg}`]).",
+            with_targets(object_schema({{"plates", array_prop({{"type", "integer"}}, "Plate indices: orient the objects that stand on them.")},
+                                        {"goal", enum_prop({"min_support", "min_volume"}, "What to minimise; default the orient settings'.")}}),
                          kObjects, false),
             [](const json& args, ToolContext& ctx) {
                 AutomationRuntime&     runtime = ctx.runtime();
                 Ops::OrientObjectsArgs op;
+                // The setting the goal replaces while the job runs, put back once it ends.
+                std::optional<bool> kept_min_area;
+                const auto          restore = [&kept_min_area] {
+                    if (kept_min_area)
+                        ui_plater().canvas3D()->get_orient_settings().min_area = *kept_min_area;
+                    kept_min_area.reset();
+                };
                 ctx.run_ui([&] {
                     Plater&                                    plater = ui_plater();
                     const Ops::Outcome<Ops::OrientObjectsArgs> found  = orient_args(plater, args);
                     if (!found)
                         throw refused(found.refusal());
                     op = found.value();
-                    if (const Ops::Outcome<Ops::Done> started = Ops::orient_objects(op); !started)
+                    if (args.contains("goal")) {
+                        bool& min_area = plater.canvas3D()->get_orient_settings().min_area;
+                        kept_min_area  = min_area;
+                        min_area       = arg_string(args, "goal") != "min_volume";
+                    }
+                    if (const Ops::Outcome<Ops::Done> started = Ops::orient_objects(op); !started) {
+                        restore();
                         throw refused(started.refusal());
+                    }
                     return json();
                 });
                 const auto timeout = std::chrono::seconds(300);
@@ -2002,14 +2555,26 @@ void register_object_menu_commands(CommandCatalog& catalog)
                         ctx,
                         [&]() -> json {
                             Plater& plater = ui_plater();
-                            return plater.get_ui_job_worker().is_idle() ? orient_reply(plater, op) : json();
+                            if (!plater.get_ui_job_worker().is_idle())
+                                return json();
+                            restore();
+                            return orient_reply(plater, op);
                         },
                         timeout, "the orientation"));
                 } catch (const ToolFailure&) {
-                    if (ctx.cancelled())
+                    if (ctx.cancelled()) {
+                        ctx.observe_ui([&] {
+                            restore();
+                            return json();
+                        });
                         throw;
+                    }
                     // McpCore keeps the call's admission until the cancelled job has really stopped.
-                    ctx.observe_ui([&] { return json(runtime.core().cancel_worker(ctx.job_id())); });
+                    ctx.observe_ui([&] {
+                        json cancelled = runtime.core().cancel_worker(ctx.job_id());
+                        restore();
+                        return cancelled;
+                    });
                     throw ToolFailure("The orientation did not finish within " + std::to_string(timeout.count()) + " s, so it was cancelled");
                 }
             })));
@@ -2272,15 +2837,21 @@ void register_actionless_object_commands(CommandCatalog& catalog)
             "each (default 1, as the dialog's field starts), added after the other objects, placed near them on the current "
             "plate; the last copies are left selected. With arrange true the current plate is then arranged, as the dialog's "
             "Auto arrange plate after cloning does; without arrange, the dialog's choice: the `auto_arrange` preference. The "
-            "call waits for the arrangement. One undo step for the copies, and one for the arrangement. Reply: the new objects "
-            "(objects), what was copied (copied: its objects, or its instances where instances were selected), `object_count` "
-            "and arranged.",
+            "call waits for the arrangement. One undo step for the copies, and one for the arrangement. spacing spreads the "
+            "copies out instead, each at the free spot nearest to the first thing copied on its plate, that far from what "
+            "stands there, else behind the plates; positions puts their instances at `[x, y]`, each turned by "
+            "`rotate_z_deg` from the source's rotation; neither arranges. Reply: the new objects (objects), what was copied "
+            "(copied: its objects, or its instances where instances were selected), `object_count`, arranged, and with "
+            "spacing or positions where each instance went (placed: [`{object, instance, position, on_bed}`]).",
             with_targets(object_schema({{"count", {{"type", "integer"},
                                                    {"minimum", 1},
                                                    {"maximum", 1000},
                                                    {"description", "Copies of each, up to 1000 as the Clone dialog takes. Default 1."}}},
                                         {"arrange", prop("boolean", "Arrange the current plate afterwards. Default: the Clone dialog's "
-                                                                    "choice, the `auto_arrange` preference.")}}),
+                                                                    "choice, the `auto_arrange` preference.")},
+                                        {"spacing", {{"type", "number"}, {"minimum", 0}, {"description", "mm: spread the copies out this far apart."}}},
+                                        {"positions", array_prop({{"type", "object"}}, "`[{position: [x, y], rotate_z_deg}]`: where the copies' "
+                                                                                       "instances go.")}}),
                          kObjects, false),
             [](const json& args, ToolContext& ctx) {
                 AutomationRuntime& runtime  = ctx.runtime();
@@ -2296,13 +2867,34 @@ void register_actionless_object_commands(CommandCatalog& catalog)
                     op.count   = arg_int(args, "count", 1);
                     if (args.contains("arrange"))
                         op.arrange = arg_bool(args, "arrange", false);
+                    const CopyPlacement how = copy_placement(args);
+                    if (how.any() && arg_bool(args, "arrange", false))
+                        throw ToolFailure("spacing and positions place the copies; leave arrange out");
+                    if (how.move_source)
+                        throw ToolFailure("move_source goes with object_set_instances");
+                    if (how.any())
+                        op.arrange = false;
                     // Read before the copies are added after the other objects, which leaves these indices as they are.
                     json copied = targets_reply(plater.model(), found.value());
+                    const std::pair<int, int> source = !found.value().objects.empty() ? std::make_pair(found.value().objects.front(), 0) :
+                                                       !found.value().instances.empty() ? found.value().instances.front() :
+                                                                                          std::make_pair(0, 0);
+                    // The copies and their places are one undo step.
+                    std::optional<Plater::SingleSnapshot> single;
+                    if (how.any())
+                        single.emplace(&plater);
                     const Ops::Outcome<Ops::ClonedObjects> cloned = Ops::clone_objects(op);
                     if (!cloned)
                         throw refused(cloned.refusal());
                     arranged            = cloned.value().arranged;
                     json out            = targets_reply(plater.model(), cloned.value().objects);
+                    if (how.any()) {
+                        std::vector<std::pair<int, int>> added;
+                        for (int o : cloned.value().objects.objects)
+                            for (std::size_t i = 0; i < plater.model().objects[std::size_t(o)]->instances.size(); ++i)
+                                added.emplace_back(o, int(i));
+                        out["placed"] = place_copies(plater, added, source, how);
+                    }
                     out["copied"]       = std::move(copied);
                     out["object_count"] = plater.model().objects.size();
                     out["arranged"]     = arranged;
@@ -2602,19 +3194,73 @@ json cut_from_args(const json& args)
 // object_lay_on_face from its acting arguments.
 json lay_from_args(const json& args)
 {
-    if (!args.contains("normal"))
+    const bool by_auto  = args.value("auto", false) || args.contains("rank");
+    const bool by_facet = args.contains("facet") || args.contains("facet_part");
+    if (int(args.contains("normal")) + int(by_auto) + int(by_facet) > 1)
+        throw ToolFailure("give normal, auto (with rank) or facet, one of them");
+    if (args.contains("frame") && !args.contains("normal"))
+        throw ToolFailure("frame goes with normal");
+    if (!args.contains("normal") && !by_auto && !by_facet)
         throw refused(Ops::Refusal{Ops::RefusalKind::Precondition, "needs_normal",
                                    L("Laying an object on a face needs the face's direction: give normal with frame.")});
     Plater&           plater = ui_plater();
     Ops::LayOnFaceArgs op;
     std::tie(op.object, op.instance) = acted_on(plater, args);
-    op.normal = to_vec3(args["normal"], "normal");
-    op.world  = args.value("frame", std::string("object")) == "world";
+    const ModelObject&   object      = *plater.model().objects[std::size_t(op.object)];
+    const ModelInstance& instance    = *object.instances[std::size_t(op.instance)];
+    json                 candidates;
+    if (by_auto) {
+        // The flat faces object_mesh_describe {kind: "flat_faces"} ranks: of the model parts, turned as the instance is.
+        TriangleMesh turned_parts;
+        for (const ModelVolume* volume : object.volumes)
+            if (volume->is_model_part()) {
+                TriangleMesh mesh = volume->mesh();
+                mesh.transform(instance.get_matrix_no_offset() * volume->get_matrix());
+                turned_parts.merge(mesh);
+            }
+        const std::vector<MeshGeometry::FlatFace> faces = MeshGeometry::flat_faces(turned_parts);
+        const int                                 rank  = arg_int(args, "rank", 0);
+        if (rank < 0 || rank >= int(faces.size()))
+            throw ToolFailure("rank must be 0 to " + std::to_string(int(faces.size()) - 1) + ": the object has " +
+                              std::to_string(faces.size()) + " flat faces");
+        candidates = json::array();
+        for (std::size_t k = 0; k < faces.size(); ++k)
+            candidates.push_back({{"rank", k},
+                                  {"normal", {faces[k].normal.x(), faces[k].normal.y(), faces[k].normal.z()}},
+                                  {"area_mm2", faces[k].area}});
+        op.normal = faces[std::size_t(rank)].normal;
+        op.world  = true;
+    } else if (by_facet) {
+        const int part  = arg_int(args, "facet_part", 0);
+        const int facet = arg_int(args, "facet", 0);
+        if (part < 0 || part >= int(object.volumes.size()))
+            throw ToolFailure("facet_part must be 0 to " + std::to_string(object.volumes.size() - 1));
+        const ModelVolume&          volume = *object.volumes[std::size_t(part)];
+        const indexed_triangle_set& its    = volume.mesh().its;
+        if (facet < 0 || facet >= int(its.indices.size()))
+            throw ToolFailure("facet must be 0 to " + std::to_string(int(its.indices.size()) - 1) + " in part " + std::to_string(part));
+        const auto&    corners = its.indices[std::size_t(facet)];
+        const Vec3d    a       = its.vertices[std::size_t(corners[0])].cast<double>();
+        const Vec3d    normal  = (its.vertices[std::size_t(corners[1])].cast<double>() - a)
+                                 .cross(its.vertices[std::size_t(corners[2])].cast<double>() - a);
+        if (normal.norm() < 1e-12)
+            throw ToolFailure("facet " + std::to_string(facet) + " has no area, so no direction");
+        // Normals turn with the inverse transpose, which keeps an outward one outward under a mirror.
+        const Matrix3d linear = (instance.get_matrix_no_offset() * volume.get_matrix()).linear();
+        op.normal             = linear.inverse().transpose() * normal;
+        op.world              = true;
+    } else {
+        op.normal = to_vec3(args["normal"], "normal");
+        op.world  = args.value("frame", std::string("object")) == "world";
+    }
     const Ops::Outcome<Vec3d> turned = Ops::lay_on_face(op);
     if (!turned)
         throw refused(turned.refusal());
     const Vec3d degrees = turned.value() * (180. / PI);
-    return {{"object", op.object}, {"instance", op.instance}, {"rotation", {degrees.x(), degrees.y(), degrees.z()}}};
+    json        out{{"object", op.object}, {"instance", op.instance}, {"rotation", {degrees.x(), degrees.y(), degrees.z()}}};
+    if (!candidates.is_null())
+        out["candidates"] = std::move(candidates);
+    return out;
 }
 
 // object_set_brim_ears from its acting arguments.
@@ -2645,6 +3291,89 @@ json brim_ears_from_args(const json& args)
             {"takes_effect", set.value().takes_effect}};
 }
 
+// object_simplify from its acting arguments: the part to simplify, its mesh, and how far, read on the UI thread.
+struct SimplifyCall
+{
+    int                                 object = 0, part = 0;
+    std::shared_ptr<const TriangleMesh> mesh;
+    uint32_t                            count     = 0;
+    float                               max_error = std::numeric_limits<float>::max();
+};
+
+SimplifyCall simplify_from_args(const json& args)
+{
+    if (args.contains("target_ratio") && args.contains("target_facets"))
+        throw ToolFailure("give target_ratio or target_facets, not both");
+    Plater& plater = ui_plater();
+    if (const auto type = plater.get_view3D_canvas3D()->get_gizmos_manager().get_current_type(); type != GLGizmosManager::Undefined)
+        throw ToolFailure("Close the " + gizmo_name(int(type)) + " gizmo first (object_select {none: true})");
+    const Ops::Outcome<Targets> named = resolve_targets(plater.model(), &plater.get_view3D_canvas3D()->get_selection(), args,
+                                                        kObjects | kParts, true);
+    if (!named)
+        throw refused(named.refusal());
+    const Targets part = one_part(plater.model(), named.value());
+    if (part.parts.empty())
+        throw ToolFailure("The object has several parts: name the part to simplify");
+    SimplifyCall call;
+    std::tie(call.object, call.part) = part.parts.front();
+    const ModelVolume& volume        = *plater.model().objects[std::size_t(call.object)]->volumes[std::size_t(call.part)];
+    call.mesh                        = volume.get_mesh_shared_ptr();
+    const std::size_t facets         = call.mesh->its.indices.size();
+    if (args.contains("target_facets")) {
+        const int wanted = arg_int(args, "target_facets", 0);
+        if (wanted < 4 || std::size_t(wanted) >= facets)
+            throw ToolFailure("target_facets must be 4 to " + std::to_string(facets - 1) + ", below the part's " +
+                              std::to_string(facets));
+        call.count = uint32_t(wanted);
+    } else if (args.contains("target_ratio") || !args.contains("max_error_mm")) {
+        const double ratio = arg_double(args, "target_ratio", 0.5);
+        if (ratio <= 0. || ratio >= 1.)
+            throw ToolFailure("target_ratio must be above 0 and below 1");
+        call.count = uint32_t(std::max<double>(4., std::round(ratio * double(facets))));
+    }
+    if (args.contains("max_error_mm")) {
+        const double max_error = arg_double(args, "max_error_mm", 0.);
+        if (max_error <= 0.)
+            throw ToolFailure("max_error_mm must be above 0");
+        call.max_error = float(max_error);
+    }
+    return call;
+}
+
+// Puts the simplified mesh on the part as the Simplify gizmo's Apply does, in one undo step: its painting kept or
+// cleared by the keep_painting preference. UI thread.
+json apply_simplified(const SimplifyCall& call, TriangleMesh&& simplified)
+{
+    Plater&            plater = ui_plater();
+    const ModelObjectPtrs& objects = plater.model().objects;
+    ModelVolume* volume = call.object < int(objects.size()) && call.part < int(objects[std::size_t(call.object)]->volumes.size()) ?
+                              objects[std::size_t(call.object)]->volumes[std::size_t(call.part)] :
+                              nullptr;
+    if (volume == nullptr || volume->get_mesh_shared_ptr() != call.mesh)
+        throw ToolFailure("The part changed while it was simplified; nothing was applied");
+    const std::size_t before = call.mesh->its.indices.size();
+    plater.take_snapshot("Simplify " + volume->name);
+    const bool keep_painting = wxGetApp().app_config->get_bool("keep_painting");
+    if (!keep_painting)
+        plater.clear_before_change_mesh(call.object);
+    std::optional<TriangleSelector::SavedPainting> saved = keep_painting ? volume->save_painting() :
+                                                                           std::optional<TriangleSelector::SavedPainting>{};
+    volume->set_mesh(std::move(simplified));
+    volume->restore_painting(saved);
+    volume->calculate_convex_hull();
+    volume->invalidate_convex_hull_2d();
+    volume->set_new_unique_id();
+    volume->get_object()->invalidate_bounding_box();
+    volume->get_object()->ensure_on_bed();
+    plater.changed_mesh(call.object);
+    wxGetApp().obj_list()->update_item_error_icon(call.object, -1);
+    return {{"object", call.object},
+            {"part", call.part},
+            {"facets_before", before},
+            {"facets", volume->mesh().its.indices.size()},
+            {"painting_kept", keep_painting}};
+}
+
 NativeCommand gizmo_command(std::string name, std::string title, std::string description, json schema, EType type,
                             GizmoTargets reading, json examples)
 {
@@ -2668,9 +3397,10 @@ const std::vector<std::string>& gizmo_acting_args(const std::string& command)
 {
     // The gizmo commands' acting arguments: a call with any of them does the job and opens no gizmo.
     static const std::map<std::string, std::vector<std::string>> acting{
-        {"object_paint", paint_acting_args()}, {"object_measure", {}}, {"object_simplify", {}}, {"part_boolean", {}},
+        {"object_paint", paint_acting_args()}, {"object_measure", {}}, {"part_boolean", {}},
+        {"object_simplify", {"target_ratio", "target_facets", "max_error_mm"}},
         {"object_cut", {"z", "plane", "keep", "upper", "lower", "to_parts"}},
-        {"object_lay_on_face", {"normal", "frame"}},
+        {"object_lay_on_face", {"normal", "frame", "auto", "rank", "facet", "facet_part"}},
         {"object_set_brim_ears", {"points", "clear"}}};
     static const std::vector<std::string> none;
     const auto                            found = acting.find(command);
@@ -3008,7 +3738,7 @@ void register_object_tools(CommandCatalog& catalog)
         },
         /*person_form_behind_dialogs=*/false, std::vector<json>{json{{"none", true}}, json{{"all", true}}}));
 
-    catalog.add(with_target_ids(mutate_tool(
+    NativeCommand transform = mutate_tool(
         "object_transform", L("Move, rotate or scale an instance or a part"),
         "Change one instance's placement, or one part's with part. translate is in mm, position where it goes (mm, as "
         "the Move panel shows it, whatever mode says), rotate in degrees about X/Y/Z, "
@@ -3022,16 +3752,33 @@ void register_object_tools(CommandCatalog& catalog)
         "instance is the object's instance (default 0) and the part one of its parts; with no object, the instance or part "
         "selected in the Prepare view, or instance 0 of the object selected. One undo step. Reply: the instance's offset, "
         "scale and plate, or the part's size along its own axes and its `object_list` entry (`part_info`), and what it moved "
-        "(instances or parts).",
+        "(instances or parts). objects, instances and parts (or their ids) name several targets, each changed alike in the "
+        "one undo step, the reply then listing each one's (results). `rotate_axis` with `angle_deg` turns about any axis "
+        "through the instance's box centre (about \"center\", default) or its origin (\"origin\"); a part turns about its "
+        "centre. frame \"local\" reads translate, rotate and `rotate_axis` along the target's own axes instead of the bed's. "
+        "reset puts the rotation, scale or mirror back to none, before the rest. `z_min` puts the lowest point at that "
+        "height and turns the object's Auto Drop off (`object_set_auto_drop`), so it stays. A part takes an absolute rotate "
+        "(its rotation in the object) and `center_rel`, its centre at fractions of the object's box ([0.5, 0.5, 1] is the "
+        "top's centre).",
         with_targets(object_schema({{"translate", array_prop({{"type", "number"}}, "[x, y, z] mm")},
                                     {"position", array_prop({{"type", "number"}}, "`[x, y, z]` mm: the position to move to. Not with translate.")},
-                                    {"rotate", array_prop({{"type", "number"}}, "`[x, y, z]` degrees; relative only for a part")},
+                                    {"rotate", array_prop({{"type", "number"}}, "`[x, y, z]` degrees; absolute for a part is its rotation in the object")},
                                     {"scale", {{"type", {"number", "array"}}, {"description", "Factor or `[x, y, z]` factors."}}},
                                     {"size", array_prop({{"type", {"number", "null"}}}, "`[x, y, z]` mm, null keeps an axis; one number "
                                                                                          "and two nulls keep the proportions. Not with scale.")},
                                     {"plate", {{"type", "integer"}, {"minimum", 0}, {"description", "Move the instance to this plate."}}},
                                     {"mode", enum_prop({"relative", "absolute"}, "Default relative.")},
-                                    {"drop_to_bed", prop("boolean", "Default true; instances only.")}}),
+                                    {"drop_to_bed", prop("boolean", "Default true; instances only.")},
+                                    {"rotate_axis", array_prop({{"type", "number"}}, "`[x, y, z]`: the axis to turn about, with angle_deg.")},
+                                    {"angle_deg", prop("number", "Degrees about `rotate_axis`, counterclockwise looking against it.")},
+                                    {"about", enum_prop({"center", "origin"}, "What `rotate_axis` passes through: the instance's box centre "
+                                                                              "(default) or its origin.")},
+                                    {"frame", enum_prop({"world", "local"}, "The axes translate, rotate and `rotate_axis` are along: "
+                                                                            "the bed's (default) or the target's own.")},
+                                    {"reset", array_prop({{"type", "string"}, {"enum", {"rotation", "scale", "mirror"}}}, "What to put back to none first: rotation, scale, mirror.")},
+                                    {"z_min", prop("number", "mm: the height of the lowest point. Turns Auto Drop off.")},
+                                    {"center_rel", array_prop({{"type", "number"}}, "`[x, y, z]`, each 0..1 across its object's box, a "
+                                                                                    "part only: where its centre goes.")}}),
                      kEveryTarget, true),
         [](const json& args, ToolContext& ctx) {
             json out = ctx.run_ui([&]() -> json {
@@ -3040,6 +3787,8 @@ void register_object_tools(CommandCatalog& catalog)
                     throw ToolFailure("give scale or size, not both");
                 if (args.contains("translate") && args.contains("position"))
                     throw ToolFailure("give translate or position, not both");
+                if (several_targets(args))
+                    return transform_several(plater, args);
                 const Ops::Outcome<Targets> found = resolve_targets(plater.model(), &plater.get_view3D_canvas3D()->get_selection(), args,
                                                                     kEveryTarget, true);
                 if (!found)
@@ -3068,7 +3817,10 @@ void register_object_tools(CommandCatalog& catalog)
             });
             settle(ctx);
             return ToolResult::ok(out);
-        })));
+        });
+    // Several targets are named by the lists the other object commands take.
+    transform.input_schema = with_targets(std::move(transform.input_schema), kEveryTarget, false);
+    catalog.add(with_target_ids(std::move(transform)));
 
     catalog.add(with_target_ids(mutate_tool(
         "part_add", L("Add a part or modifier to an object"),
@@ -3080,17 +3832,31 @@ void register_object_tools(CommandCatalog& catalog)
         "may ask for mesh options (`blocked_by_dialog`). The object is the one named, else the one selected in the Prepare "
         "view, or the object of the selected instance or part. The new part is selected; one undo step. Reply: its index, "
         "which is not always the last (parts are ordered by type), the object's part count and the part's `object_list` entry "
-        "(`part_info`), and the object (objects).",
+        "(`part_info`), and the object (objects), with the part's box and the object's on the bed (box, object_box). The "
+        "shape slab is a cube under the object, by default 1.5 times its footprint and half its height, on the bed; fit "
+        "object_xy sizes a cube or slab to the object's footprint plus `margin` on each side. `center_rel` places the "
+        "part's centre at fractions of the object's box ([0.5, 0.5, 1] is the top's centre). rotation, name, filament, "
+        "settings (the part's own, as `settings_set` with target part) and a precise seam's subtype are set in the same "
+        "undo step.",
         with_targets(object_schema({{"type", enum_prop({"part", "negative", "modifier", "support_blocker", "support_enforcer", "precise_seam"},
                                                        "What the new part is.")},
-                                    {"shape", enum_prop({"cube", "cylinder", "sphere", "cone", "disc", "torus"}, "A primitive shape.")},
+                                    {"shape", enum_prop({"cube", "cylinder", "sphere", "cone", "disc", "torus", "slab"}, "A primitive shape.")},
                                     {"size", array_prop({{"type", "number"}}, "mm, the Primitive size dialog's fields: cube `[x, y, z]`; "
                                                                               "cylinder, cone, disc `[diameter, height]`; sphere "
                                                                               "`[diameter]`; torus `[inner diameter, tube diameter]`. "
                                                                               "Default: the built-in size.")},
                                     {"path", prop("string", "Instead of shape: absolute path of a model file (STL, OBJ, 3MF, STEP, ...).")},
                                     {"position", array_prop({{"type", "number"}}, "`[x, y, z]` mm on the bed for the part's centre, on "
-                                                                                  "instance 0, as the Move panel shows it.")}},
+                                                                                  "instance 0, as the Move panel shows it.")},
+                                    {"center_rel", array_prop({{"type", "number"}}, "Instead of position: `[x, y, z]`, each 0..1 across the "
+                                                                                    "object's box, for the part's centre.")},
+                                    {"rotation", array_prop({{"type", "number"}}, "`[x, y, z]` degrees: the part's rotation in the object.")},
+                                    {"fit", enum_prop({"object_xy"}, "A cube or slab: as wide and deep as the object's footprint.")},
+                                    {"margin", prop("number", "mm added on each side with fit (default 0).")},
+                                    {"name", prop("string", "The part's name in the object list.")},
+                                    {"filament", prop("integer", "A part or modifier: its filament, 1-based; 0 = the object's.")},
+                                    {"settings", {{"type", "object"}, {"description", "The part's own settings, {key: value}, as settings_set takes them."}}},
+                                    {"subtype", enum_prop({"center", "left", "right", "enforced", "blocked", "neutral"}, "A precise seam's subtype.")}},
                                    {"type"}),
                      kObjects, true),
         [](const json& args, ToolContext& ctx) {
@@ -3120,7 +3886,9 @@ void register_object_tools(CommandCatalog& catalog)
         "(a longer one replies with a job). Reply: the settings in force, instances left off every plate, plates the "
         "all-plates arrange skipped and the job's notifications. An arrange may reorder objects, so `object_list` again. "
         "One undo step. Called with no arguments it is Auto-Arrange, the toolbar's Arrange with the panel's settings, and "
-        "waits and replies as any other call.",
+        "waits and replies as any other call. `avoid_calibration_region` is the panel's Avoid extrusion calibration "
+        "region, kept as the other options are. With one plate, `include_off_plate` first moves the instances that stand on "
+        "no plate onto it (an undo step of its own), so that its arrange takes them (reply: brought, [object, instance]).",
         object_schema({{"plates", {{"type", {"string", "integer"}}, {"description", "\"all\" (default), \"current\" or a plate index."}}},
                        {"spacing", {{"type", "number"}, {"minimum", 0}, {"description", "mm between objects; 0 means auto."}}},
                        {"rotate", prop("boolean", "Auto rotate for arrangement.")},
@@ -3129,6 +3897,8 @@ void register_object_tools(CommandCatalog& catalog)
                        {"fill_object", {{"type", "integer"}, {"minimum", 0}, {"description", "An object index: instead of arranging, fill that object's plate with more of it."}}},
                        {"fill_object_id", id_prop("object")},
                        {"fill_with", enum_prop({"instances", "copies"}, "Default instances.")},
+                       {"avoid_calibration_region", prop("boolean", "Avoid the extrusion calibration region.")},
+                       {"include_off_plate", prop("boolean", "One plate: bring the instances on no plate onto it first.")},
                        {"timeout_s", {{"type", "integer"}, {"minimum", 10}, {"maximum", 1800}, {"description", "Cancel it after this long (default 300)."}}}}),
         [](const json& args, ToolContext& ctx) {
             AutomationRuntime& runtime = ctx.runtime();
@@ -3222,14 +3992,52 @@ void register_object_tools(CommandCatalog& catalog)
             {"title": "Measure the selected part", "calls": [
                 {"tool": "object_select", "args": {"parts": [[0, 1]]}}, {"tool": "object_measure", "args": {}}]}])json")));
 
-    catalog.add(gizmo_command(
+    NativeCommand simplify = with_target_ids(mutate_tool(
         "object_simplify", L("Simplify Model"),
-        "Open the Simplify gizmo on a part: the part named, else the only part of the object named (an object of several "
-        "parts needs part), else the selected part. The detail level or ratio and Apply are left to the gizmo.",
-        with_targets(object_schema({}), kObjects | kParts, true), EType::Simplify, {kObjects | kParts, true, one_part},
-        json::parse(R"json([
-            {"title": "Simplify object 0, an object of one part", "calls": [{"tool": "object_simplify", "args": {"object": 0}}]},
-            {"title": "Simplify part 1 of object 2", "calls": [{"tool": "object_simplify", "args": {"object": 2, "part": 1}}]}])json")));
+        std::string(
+            "Open the Simplify gizmo on a part: the part named, else the only part of the object named (an object of several "
+            "parts needs part), else the selected part. The detail level or ratio and Apply are left to the gizmo. Acts from "
+            "arguments: `target_ratio`, `target_facets`, `max_error_mm`. With any of them it simplifies the part itself, as "
+            "the gizmo's Apply does, and opens no gizmo: down to a share of its triangles (target_ratio, default 0.5) or a "
+            "count (target_facets), stopping early once a collapse would move the surface more than max_error_mm; "
+            "max_error_mm alone decimates as far as that error allows. Refused while a gizmo is open. One undo step; its "
+            "painting is kept or cleared as the Keep painting preference says. A call that acts replies object, part, "
+            "facets_before, facets and painting_kept.") +
+            kWorkTheGizmo,
+        with_targets(object_schema({{"target_ratio", {{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1},
+                                                      {"description", "The share of the part's triangles to keep."}}},
+                                    {"target_facets", {{"type", "integer"}, {"minimum", 4}, {"description", "The triangles to keep."}}},
+                                    {"max_error_mm", {{"type", "number"}, {"exclusiveMinimum", 0},
+                                                      {"description", "mm: the most a collapse may move the surface."}}}}),
+                     kObjects | kParts, true),
+        [](const json& args, ToolContext& ctx) {
+            if (!acts(args, "object_simplify")) {
+                json out = ctx.run_ui([&] { return open_on(args, EType::Simplify, {kObjects | kParts, true, one_part}); });
+                settle(ctx);
+                return ToolResult::ok(out);
+            }
+            SimplifyCall call;
+            ctx.run_ui([&] {
+                call = simplify_from_args(args);
+                return json();
+            });
+            // Off the UI thread, as the gizmo's worker does, on a copy of the mesh the part had.
+            indexed_triangle_set its       = call.mesh->its;
+            float                max_error = call.max_error;
+            its_quadric_edge_collapse(its, call.count, &max_error, [&ctx] {
+                if (ctx.cancelled())
+                    throw ToolFailure("The simplification was stopped; the part is as it was");
+            });
+            TriangleMesh simplified(std::move(its));
+            json         out = ctx.run_ui([&] { return apply_simplified(call, std::move(simplified)); });
+            settle(ctx);
+            return ToolResult::ok(out);
+        }));
+    simplify.examples = json::parse(R"json([
+        {"title": "Simplify object 0, an object of one part", "calls": [{"tool": "object_simplify", "args": {"object": 0}}]},
+        {"title": "Halve the triangles of part 1 of object 2", "calls": [
+            {"tool": "object_simplify", "args": {"object": 2, "part": 1, "target_ratio": 0.5}}]}])json");
+    catalog.add(reaching({"open_gizmo"}, std::move(simplify)));
 
     catalog.add(gizmo_command(
         "part_boolean", L("Mesh Boolean"),
@@ -3286,17 +4094,24 @@ void register_object_tools(CommandCatalog& catalog)
         "object_lay_on_face", L("Lay on face"),
         std::string(
             "Lay an object's instance, the first unless instance is given, on one of its faces, as a click on that face in "
-            "the Lay on Face gizmo does. Acts from arguments: `normal`, `frame`. With none of them it opens the Lay on Face "
+            "the Lay on Face gizmo does. Acts from arguments: `normal`, `frame`, `auto`, `rank`, `facet`, `facet_part`. With "
+            "none of them it opens the Lay on Face "
             "gizmo. normal is the direction the face points out to: in the object's own frame (frame object, the default, "
             "where `[0, 0, -1]` is the face that was its bottom) or in the 3D view's (frame world, where the face points now). "
             "The instance turns so that face lies on the bed and drops onto it, one undo step; the object's other instances "
-            "turn with it. No flat face is looked for: the direction is laid down as given. A call that acts replies object, "
-            "instance and rotation, the instance's rotation in degrees as `object_list` gives it.") +
+            "turn with it. No flat face is looked for: the direction is laid down as given. Instead of normal, auto lays it "
+            "on one of its flat faces, largest first (rank, default 0, as `object_mesh_describe` {kind: \"flat_faces\"} ranks "
+            "them), and replies the candidates; facet lays it on that triangle of part facet_part (default 0). A call that "
+            "acts replies object, instance and rotation, the instance's rotation in degrees as `object_list` gives it.") +
             kWorkTheGizmo,
         with_targets(object_schema({{"normal", array_prop({{"type", "number"}}, "`[x, y, z]`: the direction the face to lay on the bed "
                                                                                "points out to; any length but zero.")},
                                     {"frame", enum_prop({"object", "world"}, "The frame normal is in: the object's own (default) or "
-                                                                             "the 3D view's. Needs normal.")}}),
+                                                                             "the 3D view's. Needs normal.")},
+                                    {"auto", prop("boolean", "Lay it on a flat face found on its convex hull: the largest, or rank.")},
+                                    {"rank", {{"type", "integer"}, {"minimum", 0}, {"description", "Which flat face, 0 = the largest."}}},
+                                    {"facet", {{"type", "integer"}, {"minimum", 0}, {"description", "A triangle's index in the part's mesh."}}},
+                                    {"facet_part", {{"type", "integer"}, {"minimum", 0}, {"description", "facet's part, default 0."}}}}),
                      kObjects | kInstances, true),
         [](const json& args, ToolContext& ctx) {
             json out = ctx.run_ui([&] {
@@ -3403,6 +4218,8 @@ void register_object_tools(CommandCatalog& catalog)
             settle(ctx);
             return ToolResult::ok(out);
         })));
+
+    register_object_mesh_tools(catalog);
 }
 
 }}} // namespace Slic3r::GUI::Mcp
