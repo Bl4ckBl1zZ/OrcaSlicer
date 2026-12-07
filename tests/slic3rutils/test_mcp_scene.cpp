@@ -171,7 +171,7 @@ TEST_CASE("the commands that replace a dialog take the arguments the table gives
     REQUIRE(names("window_open") == Names{"window", "tab", "key"});
     // The object commands made from menu items take their targets, by index or by the ids object_list reports.
     REQUIRE(names("object_rename") == Names{"object", "object_id", "part", "part_id", "name", "silent"});
-    REQUIRE(names("object_set_instances") == Names{"object", "object_id", "count", "delta", "silent"});
+    REQUIRE(names("object_set_instances") == Names{"object", "object_id", "count", "delta", "spacing", "positions", "move_source", "silent"});
     REQUIRE(names("object_delete") ==
             Names{"objects", "object_ids", "instances", "instance_ids", "parts", "part_ids", "plate", "all", "silent"});
     REQUIRE(names("object_separate_instances") == Names{"object", "object_id", "instances", "instance_ids"});
@@ -182,13 +182,13 @@ TEST_CASE("the commands that replace a dialog take the arguments the table gives
     REQUIRE(names("object_add_primitive") == Names{"shape", "size", "plate", "position", "name", "silent"});
     REQUIRE(names("object_mirror") == Names{"objects", "object_ids", "parts", "part_ids", "axis"});
     REQUIRE(names("object_center") == Names{"objects", "object_ids", "plate"});
-    REQUIRE(names("object_scale_to_fit") == Names{"objects", "object_ids"});
+    REQUIRE(names("object_scale_to_fit") == Names{"objects", "object_ids", "margin"});
     REQUIRE(names("object_drop") == Names{"objects", "object_ids", "parts", "part_ids"});
-    REQUIRE(names("object_auto_orient") == Names{"objects", "object_ids", "plates"});
+    REQUIRE(names("object_auto_orient") == Names{"objects", "object_ids", "plates", "goal"});
     REQUIRE(names("object_set_printable") == Names{"objects", "object_ids", "instances", "instance_ids", "printable"});
     REQUIRE(names("object_set_auto_drop") == Names{"objects", "object_ids", "auto_drop"});
     REQUIRE(names("object_fix") == Names{"objects", "object_ids", "parts", "part_ids", "plate", "all"});
-    REQUIRE(names("object_clone") == Names{"objects", "object_ids", "count", "arrange"});
+    REQUIRE(names("object_clone") == Names{"objects", "object_ids", "count", "arrange", "spacing", "positions"});
     REQUIRE(names("object_reload_from_disk") == Names{"objects", "object_ids", "parts", "part_ids", "all"});
     REQUIRE(names("part_replace") == Names{"object", "object_id", "part", "part_id", "path"});
     // The plate commands made from menu items take the plate, and what their dialog or icon gives.
