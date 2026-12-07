@@ -191,8 +191,8 @@ its refusal names what is missing.
 | `calibration_generate_test` | Generate a Calibration menu test: a new project with the test model, and the presets changed as the test needs | `test`: temperature, max_volumetric, pressure_advance, flow_ratio, retraction, vfa, cornering, input_shaping_freq, input_shaping_damp; the test's values (`start`, `end`, `step`, `method`, `test_model` and others); `filament_slot` (a physical filament, default 1); `discard_changes`, `preset_changes`: keep, discard |
 | `plate_get_settings` | A plate's own settings, as Plate Settings sets them: plate type, print sequence, spiral mode, the first layer's and the other layers' filament order, and the filament grouping | `plate`, `keys` |
 | `plate_set_settings` | Change them, as the dialog's OK does | `plate`, `values` |
-| `plate_list` | The plates, each with its name, lock, object count, settings, origin and size |  |
-| `plate_add` | Add a plate |  |
+| `plate_list` | The plates, each with its name, lock, object count, settings, origin and size | `include`: slice_state, prime_tower |
+| `plate_add` | Add a plate, or several | `count` |
 | `plate_delete` | Delete a plate; its objects stay in the project, off the plates | `plate` |
 | `plate_duplicate` | Add a plate with a copy of a plate's objects | `plate` |
 | `plate_rename` | Name a plate | `plate`, `name` |
@@ -200,7 +200,11 @@ its refusal names what is missing.
 | `plate_select` | Make a plate the current one | `plate` |
 | `plate_slice` | Slice the current plate, all plates or one, as the Slice button does, and wait for the result | `plates`: "current", "all" or an index; `preview` |
 | `plate_set_custom_gcode` | Add or remove pauses, custom G-code, templates and filament changes at layers, as the layer slider's menu does | `plate`; `add`, `remove`, `clear` |
-| `plate_slice_stats` | What the Preview shows for a sliced plate: the summary, and times and weights per feature, per layer and per object | `plate`; `include`: features, layers, layer_features, objects, view |
+| `plate_slice_stats` | What the Preview shows for a sliced plate: the summary, and times and weights per feature, per layer and per object; on request volumes per filament slot, the slicer's warnings, and lengths, volumes and boxes | `plate`; `include`: features, layers, layer_features, objects, view, filaments, warnings, details; `every`; `time_mode`: normal, silent |
+| `plate_analyze` | Printability checks of a sliced plate, each with a verdict and the worst places | `plate`; `checks`: flow, speeds, cooling, supports, overhangs, unsupported, first_layer, seams, thin_features, multi_material, summary, region, diff; `params`; `max_items` |
+| `plate_validate` | What keeps a plate from slicing, from the Slice button's checks, without slicing | `plate` |
+| `plate_slice_section` | One layer's cross-section, from the G-code moves and the sliced geometry | `plate`; `layer` or `z`; `box` |
+| `plate_move` | Move a plate to another place in the plate order | `plate`, `to` |
 
 `calibration_generate_test` with `preset_changes: "keep"` refuses while the filament tab edits another slot's modified
 preset. Staying in the test project, `settings_set {reset_all: true, values}` with the preset's `type` drops the
@@ -208,6 +212,15 @@ test's settings and sets a measured value in one call. `plate_set_settings` appl
 changes, so a call that changes nothing leaves the project clean; the plate tab's `skirt_start_angle` is not among its
 keys. In `plate_list`'s `layer_gcode`, a code's `z` is rounded to the G-code's 0.001 mm, and its `layer` is left out for
 a code above the top layer.
+
+`plate_analyze`, `plate_slice_section` and `plate_slice_stats`'s `filaments`, `details` and silent times read
+libslic3r's `SliceAnalysis` of the plate's result. The analysis is kept per plate and time mode until the result
+changes, so the checks of one call, and the calls after it, read the moves once; the summary it replaces is what the
+`diff` check compares with. `unsupported`, `first_layer` and a section's `geometry` need the plate's processed print,
+which a G-code file and a project opened sliced lack. Layers and filament slots in the replies are 1-based, positions
+are bed coordinates, and objects are named by `object_list`'s index and id. `plate_validate` runs the slicer's own
+checks only for the current plate, whose print the background process holds, and says so with `print_checked`.
+`plate_move` does what the plate's "move to the front" icon does, to any place, as one undo step.
 
 ### Presets and settings
 
@@ -908,9 +921,9 @@ Each command runs under a guard (mcp-server.md, Threading):
 Access labels, which `tools/list` sends as MCP's annotations (mcp-server.md, Tool catalog, says why each is
 set as it is):
 
-- **read_only**, 27 commands: `tool_list`, `tool_describe`, `action_list`, `app_state`, `app_wait`, `app_log`,
+- **read_only**, 30 commands: `tool_list`, `tool_describe`, `action_list`, `app_state`, `app_wait`, `app_log`,
   `preferences_get`, `project_get_settings`, `filament_list`, `object_list`, `plate_get_settings`, `plate_list`,
-  `plate_slice_stats`, `preset_list`, `settings_list`, `settings_list_pages`, `settings_get`, `printer_list_models`, `printer_status`,
+  `plate_slice_stats`, `plate_analyze`, `plate_validate`, `plate_slice_section`, `preset_list`, `settings_list`, `settings_list_pages`, `settings_get`, `printer_list_models`, `printer_status`,
   `printer_device_list`, `printer_device_status`, `plugin_list`, `window_list`, `window_screenshot`, `script_list_api`, `script_describe_api` and `widget_list`. These are idempotent too, and so
   is `dialog_auto_answer`.
 - **destructive**, 3: `preset_delete` and `plugin_uninstall`, whose every call removes what a person made,

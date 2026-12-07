@@ -4701,7 +4701,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Plates with name, locked, current, objects (how many are on it; `object_list` lists them), and the settings they print with: `curr_bed_type`, `print_sequence`, `spiral_mode`, `first_layer_print_sequence` and `other_layers_print_sequence` (null: Auto), with several extruders `filament_map_mode` and `filament_map`; overrides lists those the plate sets itself (`plate_set_settings`). Also origin and size, the plate's place on the bed in mm: the `[x, y]` of its front left corner and its `[width, depth]`, in the bed coordinates object positions are given in, so that origin plus half the size is its middle; sliced (an up-to-date slice), `wipe_tower` `[x, y]` and `layer_gcode`: the plate's pauses, custom G-code, templates and filament changes, each `{z, layer, type, filament, color, gcode}`; layer is the Preview slider's number, given while the plate's slice is up to date.",
+   "description": "Plates with name, locked, current, objects (how many are on it; `object_list` lists them), and the settings they print with: `curr_bed_type`, `print_sequence`, `spiral_mode`, `first_layer_print_sequence` and `other_layers_print_sequence` (null: Auto), with several extruders `filament_map_mode` and `filament_map`; overrides lists those the plate sets itself (`plate_set_settings`). Also origin and size, the plate's place on the bed in mm: the `[x, y]` of its front left corner and its `[width, depth]`, in the bed coordinates object positions are given in, so that origin plus half the size is its middle; sliced (an up-to-date slice), `wipe_tower` `[x, y]` and `layer_gcode`: the plate's pauses, custom G-code, templates and filament changes, each `{z, layer, type, filament, color, gcode}`; layer is the Preview slider's number, given while the plate's slice is up to date. include adds `slice_state` (`{state, reason, percent}`; state is slicing, empty, sliced, failed, invalid, invalidated, cancelled or not_sliced) and `prime_tower` (the Prepare view's tower: `{min, max, size, height, source}` in bed mm, source sliced or estimate; null without one).",
    "destructive": false,
    "group": "Plates",
    "guard": "inspect",
@@ -4710,6 +4710,17 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "include": {
+      "description": "Parts added to each plate; default none.",
+      "items": {
+       "enum": [
+        "slice_state",
+        "prime_tower"
+       ],
+       "type": "string"
+      },
+      "type": "array"
+     },
      "limit": {
       "description": "Default 100.",
       "maximum": 500,
@@ -4733,7 +4744,7 @@
   {
    "action_group": "Plate",
    "completion": "immediate",
-   "description": "Add a plate after the others and make it current, as Add Plate does. One undo step. Reply: plate (the new plate's index), plates (each plate afterwards: index, name and objects, how many stand on it) and current (the current plate).",
+   "description": "Add a plate after the others and make it current, as Add Plate does; count adds that many, as many as there is room for. One undo step. Reply: plate (the new plate's index, the last one's for count), added (with count), plates (each plate afterwards: index, name and objects, how many stand on it) and current (the current plate).",
    "destructive": false,
    "group": "Plates",
    "guard": "mutate",
@@ -4742,7 +4753,14 @@
    "idempotent": false,
    "input_schema": {
     "additionalProperties": false,
-    "properties": {},
+    "properties": {
+     "count": {
+      "description": "Plates to add; default 1.",
+      "maximum": 36,
+      "minimum": 1,
+      "type": "integer"
+     }
+    },
     "type": "object"
    },
    "key": "plate_add",
@@ -5101,7 +5119,7 @@
   },
   {
    "completion": "immediate",
-   "description": "What the Preview shows for a sliced plate. summary: `plate_slice`'s, plus prepare and travel time and travel distance. features: seconds, share of the print time and grams per feature type (the Line Type legend), and travel. layers: per layer (1-based, as `view_set`'s layer) Z, height, seconds and grams, paged; `layer_features` adds each feature type's seconds. objects: grams per object instance, with its `object_list` index when its name is unique. view, for the plate the Preview shows: view type, time mode, layer range, which legend rows are visible, and each view type's colour range for what the legend shows. Times are normal-mode estimates. A G-code file opened for viewing reads the same.",
+   "description": "What the Preview shows for a sliced plate. summary: `plate_slice`'s, plus prepare and travel time and travel distance. features: seconds, share of the print time and grams per feature type (the Line Type legend), and travel. layers: per layer (1-based, as `view_set`'s layer) Z, height, seconds and grams, paged; `layer_features` adds each feature type's seconds. objects: grams per object instance, with its `object_list` index when its name is unique. view, for the plate the Preview shows: view type, time mode, layer range, which legend rows are visible, and each view type's colour range for what the legend shows. Times are normal-mode estimates. A G-code file opened for viewing reads the same. Also on request: `filaments`, each filament slot's volume (model, support, tower, flush), metres, grams and cost; `warnings`, the slicer's warnings and errors for the plate, each with level and message; `details`, per feature mm and mm3, per object mm3, support_mm3, box and Z range, in summary layer_heights, extruder_changes, tower_mm3, flush_mm3 and toolpath_box, and per layer mm3, max_flow, max_speed, fan, temp, tool_changes and has. every keeps each n-th layer; time_mode `silent` gives the silent-mode times.",
    "destructive": false,
    "group": "Plates",
    "guard": "inspect",
@@ -5110,6 +5128,11 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "every": {
+      "description": "Every n-th layer, from the first (default 1).",
+      "minimum": 1,
+      "type": "integer"
+     },
      "include": {
       "description": "Parts besides the summary; default `[\"features\", \"view\"]`.",
       "items": {
@@ -5118,7 +5141,10 @@
         "layers",
         "layer_features",
         "objects",
-        "view"
+        "view",
+        "filaments",
+        "warnings",
+        "details"
        ],
        "type": "string"
       },
@@ -5138,6 +5164,14 @@
       "description": "Plate index; default the current plate.",
       "minimum": 0,
       "type": "integer"
+     },
+     "time_mode": {
+      "description": "The time estimate; default normal.",
+      "enum": [
+       "normal",
+       "silent"
+      ],
+      "type": "string"
      }
     },
     "type": "object"
@@ -5148,6 +5182,173 @@
    "operations": [],
    "read_only": true,
    "title": "Get slice statistics"
+  },
+  {
+   "completion": "immediate",
+   "description": "Printability checks of a sliced plate, from its G-code moves and its sliced geometry, each with a verdict (ok, warning, problem or not_applicable) and the worst places (layer, z, x, y, object): flow (volumetric flow against filament_max_volumetric_speed), speeds (commanded against configured), cooling (layer times against the slow-down and fan thresholds), supports (amount, layers, clusters, contact area per object), overhangs (bridges, overhang walls, longest bridge, overhang bands), unsupported (islands with nothing below), first_layer (contact area, footprint, aspect ratio, brim and raft), seams (count, direction and alignment per object), thin_features (gap fill, narrow walls, features lost), multi_material (tool changes, flush, prime tower), summary (totals per feature, filament and object), region (what is printed in params.region.box `[min_x, min_y, max_x, max_y]`, with min_z, max_z, features and support_only), diff (what changed since the plate's result analysed before, largest relative change first). params per check, e.g. `{\"flow\": {\"tolerance\": 0.05}}`. Unsupported and first_layer need the plate's sliced geometry, which a G-code file or a project opened sliced lacks. Positions are bed coordinates, layers and filament slots 1-based. Reply: plate, one entry per check, verdicts and verdict (the worst); lists are capped at max_items, with <name>_total.",
+   "destructive": false,
+   "group": "Plates",
+   "guard": "inspect",
+   "has_own_action": false,
+   "idempotent": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "checks": {
+      "description": "The checks to run, in this order.",
+      "items": {
+       "enum": [
+        "flow",
+        "speeds",
+        "cooling",
+        "supports",
+        "overhangs",
+        "unsupported",
+        "first_layer",
+        "seams",
+        "thin_features",
+        "multi_material",
+        "summary",
+        "region",
+        "diff"
+       ],
+       "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
+     },
+     "max_items": {
+      "description": "Entries per list (default 5).",
+      "maximum": 50,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "params": {
+      "description": "Each check's parameters, keyed by the check's name.",
+      "type": "object"
+     },
+     "plate": {
+      "description": "Plate index; default: the current plate.",
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "checks"
+    ],
+    "type": "object"
+   },
+   "key": "plate_analyze",
+   "listed": true,
+   "open_world": false,
+   "operations": [],
+   "read_only": true,
+   "title": "Analyze a sliced plate"
+  },
+  {
+   "completion": "immediate",
+   "description": "What keeps a plate from slicing, from the checks the Slice button runs, without slicing: objects partly outside the plate, a plate with nothing printable, filaments the plate cannot print, the slicer's own checks of the current plate's print (settings, collisions, filament and plate type, temperatures, layer height), and why its last slice was refused. Each error and warning has kind, message, the object (object_list's index and id) or setting key it names, and fix. Waits for a pending change to reach the slicer. Reply: plate, ok, errors, warnings, printable_instances and print_checked (false for a plate other than the current one, whose print the slicer does not hold).",
+   "destructive": false,
+   "group": "Plates",
+   "guard": "inspect",
+   "has_own_action": false,
+   "idempotent": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "plate": {
+      "description": "Plate index; default: the current plate.",
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
+   "key": "plate_validate",
+   "listed": true,
+   "open_world": false,
+   "operations": [],
+   "read_only": true,
+   "title": "Validate a plate"
+  },
+  {
+   "completion": "immediate",
+   "description": "One layer of a sliced plate, by layer (1-based, as the Preview's layer slider) or by z (the nearest printed layer), within an XY box `[min_x, min_y, max_x, max_y]` in bed coordinates, else the whole plate. moves, from the G-code: length, volume and mean width per feature, length per filament slot, and the area extruded. geometry, from the sliced layer: island area and count, wall count, width and thickness, infill area and its measured density, and the regions there with their infill pattern, density and wall loops; null for a print without sliced geometry. Lists are capped at 20. Reply: plate, layer, z, moves, geometry.",
+   "destructive": false,
+   "group": "Plates",
+   "guard": "inspect",
+   "has_own_action": false,
+   "idempotent": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "box": {
+      "description": "`[min_x, min_y, max_x, max_y]` in mm; default the whole plate.",
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+     },
+     "layer": {
+      "description": "1-based, as the Preview's layer slider.",
+      "minimum": 1,
+      "type": "integer"
+     },
+     "plate": {
+      "description": "Plate index; default: the current plate.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "z": {
+      "description": "mm: the printed layer nearest to it.",
+      "type": "number"
+     }
+    },
+    "type": "object"
+   },
+   "key": "plate_slice_section",
+   "listed": true,
+   "open_world": false,
+   "operations": [],
+   "read_only": true,
+   "title": "Read a layer's cross-section"
+  },
+  {
+   "completion": "immediate",
+   "description": "Move a plate to another place in the plate order, as the plate's \"move to the front\" icon does for the first place: the plates between move up or down one, each keeping its objects, settings, prime tower position and layer G-codes, and the moved plate becomes current. Refused while slicing. One undo step. Reply: plate (its new index), from, current and plates (each plate afterwards: index and name).",
+   "destructive": false,
+   "group": "Plates",
+   "guard": "mutate",
+   "has_own_action": false,
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "plate": {
+      "description": "The plate to move.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "to": {
+      "description": "Its new index.",
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "plate",
+     "to"
+    ],
+    "type": "object"
+   },
+   "key": "plate_move",
+   "listed": true,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Move a plate"
   },
   {
    "completion": "immediate",

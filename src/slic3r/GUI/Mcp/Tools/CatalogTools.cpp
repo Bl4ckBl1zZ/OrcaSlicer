@@ -240,6 +240,14 @@ const std::map<std::string, ParameterClass>& classes_by_path()
         // A sliced plate's layers, by height too.
         {"plate_set_custom_gcode.add[].z", source({"plate_slice_stats"})},
         {"plate_set_custom_gcode.remove[].z", source({"plate_slice_stats"})},
+        {"plate_slice_section.z", source({"plate_slice_stats"})},
+        {"plate_slice_section.box", kFree},
+        {"plate_slice_stats.every", kFree},
+        // A sliced plate's checks, which the description lists with their params; a plate's new place.
+        {"plate_analyze.checks", kDescribed},
+        {"plate_analyze.params", kDescribed},
+        {"plate_analyze.max_items", kFree},
+        {"plate_move.to", source({"plate_list"})},
         // The Design tab: the shapes a sketch draws are new; a sketch line as a mirror axis; a hole's or a thread's
         // point may be a body's face or edge; what a feature's card picks; the bodies a boolean takes.
         {"sketch_draw.entities", kFree},

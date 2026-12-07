@@ -468,6 +468,12 @@ json list_plates(const json& args)
             !plater.is_slicing_any() && plate.get_slice_result() != nullptr)
             layer_zs = gcode_layer_zs(*plate.get_slice_result());
         entry["layer_gcode"] = codes != model.plates_custom_gcodes.end() ? layer_gcode_json(codes->second, layer_zs) : json::array();
+        for (const json& part : args.value("include", json::array())) {
+            if (part == "slice_state")
+                entry["slice_state"] = plate_slice_state(i);
+            else if (part == "prime_tower")
+                entry["prime_tower"] = plate_prime_tower(i);
+        }
         items.push_back(std::move(entry));
     }
     return page(items, args, 100);
@@ -1741,9 +1747,14 @@ void register_plate_tools(CommandCatalog& catalog)
         "mm: the `[x, y]` of its front left corner and its `[width, depth]`, in the bed coordinates object positions are "
         "given in, so that origin plus half the size is its middle; sliced (an up-to-date slice), `wipe_tower` `[x, y]` "
         "and `layer_gcode`: the plate's pauses, custom G-code, templates and filament changes, each `{z, layer, type, "
-        "filament, color, gcode}`; layer is the Preview slider's number, given while the plate's slice is up to date.",
+        "filament, color, gcode}`; layer is the Preview slider's number, given while the plate's slice is up to date. include "
+        "adds `slice_state` (`{state, reason, percent}`; state is slicing, empty, sliced, failed, invalid, invalidated, "
+        "cancelled or not_sliced) and `prime_tower` (the Prepare view's tower: `{min, max, size, height, source}` in bed "
+        "mm, source sliced or estimate; null without one).",
         object_schema({{"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 500}, {"description", "Default 100."}}},
-                       {"offset", {{"type", "integer"}, {"minimum", 0}}}}),
+                       {"offset", {{"type", "integer"}, {"minimum", 0}}},
+                       {"include", array_prop({{"type", "string"}, {"enum", json::array({"slice_state", "prime_tower"})}},
+                                              "Parts added to each plate; default none.")}}),
         [](const json& args, ToolContext& ctx) { return ToolResult::ok(ctx.run_ui([&] { return list_plates(args); })); }));
 
     // The plate commands made from menu items: each acts on the plate the call names, else on the current plate, as its item
@@ -1752,17 +1763,35 @@ void register_plate_tools(CommandCatalog& catalog)
     const std::string plates_after = "plates (each plate afterwards: index, name and objects, how many stand on it) and current "
                                      "(the current plate)";
     catalog.add(own_action(menu_command("plate_add", L("Add Plate"),
-                                        "Add a plate after the others and make it current, as Add Plate does. One undo step. "
-                                        "Reply: plate (the new plate's index), " +
+                                        "Add a plate after the others and make it current, as Add Plate does; count adds that many, "
+                                        "as many as there is room for. One undo step. Reply: plate (the new plate's index, the last "
+                                        "one's for count), added (with count), " +
                                             plates_after + ".",
-                                        object_schema({}), json(),
-                                        [](const json&) {
+                                        object_schema({{"count",
+                                                        {{"type", "integer"},
+                                                         {"minimum", 1},
+                                                         {"maximum", int(PartPlateList::MAX_PLATES_COUNT)},
+                                                         {"description", "Plates to add; default 1."}}}}),
+                                        json(),
+                                        [](const json& args) {
+                                            const int count = arg_int(args, "count", 1);
+                                            Plater&   plater = ui_plater();
+                                            // Several plates are one undo step.
+                                            std::optional<Plater::TakeSnapshot> snapshot;
+                                            if (count > 1 && plater.can_add_plate())
+                                                snapshot.emplace(&plater, "Add plates");
                                             AppActionRunResult added = MenuItems::plate_add();
+                                            int                done  = added.level == AppActionRunResult::Level::Succeeded ? 1 : 0;
+                                            while (done > 0 && done < count && plater.can_add_plate() &&
+                                                   MenuItems::plate_add().level == AppActionRunResult::Level::Succeeded)
+                                                ++done;
                                             // Add Plate makes the plate it adds current.
                                             if (added.level == AppActionRunResult::Level::Succeeded) {
                                                 json reply     = plates_reply();
-                                                reply["plate"] = ui_plater().get_partplate_list().get_curr_plate_index();
-                                                added.reply    = reply.dump();
+                                                reply["plate"] = plater.get_partplate_list().get_curr_plate_index();
+                                                if (args.contains("count"))
+                                                    reply["added"] = done;
+                                                added.reply = reply.dump();
                                             }
                                             return added;
                                         }),
@@ -2028,12 +2057,18 @@ void register_plate_tools(CommandCatalog& catalog)
         "each feature type's seconds. objects: grams per object instance, with its `object_list` index when its name is "
         "unique. view, for the plate the Preview shows: view type, time mode, layer range, which legend rows are visible, "
         "and each view type's colour range for what the legend shows. Times are normal-mode estimates. A G-code file "
-        "opened for viewing reads the same.",
+        "opened for viewing reads the same. Also on request: `filaments`, each filament slot's volume (model, support, "
+        "tower, flush), metres, grams and cost; `warnings`, the slicer's warnings and errors for the plate, each with "
+        "level and message; `details`, per feature mm and mm3, per object mm3, support_mm3, box and Z range, in summary "
+        "layer_heights, extruder_changes, tower_mm3, flush_mm3 and toolpath_box, and per layer mm3, max_flow, max_speed, "
+        "fan, temp, tool_changes and has. every keeps each n-th layer; time_mode `silent` gives the silent-mode times.",
         object_schema({{"plate", {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index; default the current plate."}}},
-                       {"include", array_prop({{"type", "string"}, {"enum", json::array({"features", "layers", "layer_features", "objects", "view"})}},
+                       {"include", array_prop({{"type", "string"}, {"enum", json::array({"features", "layers", "layer_features", "objects", "view", "filaments", "warnings", "details"})}},
                                               "Parts besides the summary; default `[\"features\", \"view\"]`.")},
                        {"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 1000}, {"description", "Layers per page (default 100)."}}},
-                       {"offset", {{"type", "integer"}, {"minimum", 0}}}}),
+                       {"offset", {{"type", "integer"}, {"minimum", 0}}},
+                       {"every", {{"type", "integer"}, {"minimum", 1}, {"description", "Every n-th layer, from the first (default 1)."}}},
+                       {"time_mode", enum_prop({"normal", "silent"}, "The time estimate; default normal.")}}),
         [](const json& args, ToolContext& ctx) {
             const std::set<std::string> parts = args.contains("include") ? args["include"].get<std::set<std::string>>() :
                                                                            std::set<std::string>{"features", "view"};
@@ -2076,7 +2111,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 if (parts.count("features") > 0)
                     out["features"] = preview_features(statistics);
                 if (parts.count("layers") > 0 || parts.count("layer_features") > 0)
-                    out["layers"] = page(preview_layers(statistics, parts.count("layer_features") > 0), args, 100);
+                    out["layers"] = page(every_layer(preview_layers(statistics, parts.count("layer_features") > 0), args), args, 100);
                 if (parts.count("objects") > 0) {
                     std::vector<std::string> names;
                     for (const ModelObject* object : plater.model().objects)
@@ -2091,9 +2126,12 @@ void register_plate_tools(CommandCatalog& catalog)
                     else if (!shown)
                         out["note"] = "The Preview has not loaded this plate's toolpaths; show it with view_set {\"tab\": \"preview\"}";
                 }
+                extend_slice_stats(out, args, index);
                 return out;
             }));
         }));
+
+    register_plate_analysis_tools(catalog);
 }
 
 }}} // namespace Slic3r::GUI::Mcp

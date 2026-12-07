@@ -168,6 +168,7 @@ src/slic3r/GUI/Mcp/Tools/DesignTools.cpp
 src/slic3r/GUI/Mcp/Tools/FilamentTools.cpp
 src/slic3r/GUI/Mcp/Tools/GuiTools.cpp
 src/slic3r/GUI/Mcp/Tools/ObjectTools.cpp
+src/slic3r/GUI/Mcp/Tools/PlateAnalysisTools.cpp
 src/slic3r/GUI/Mcp/Tools/PlateTools.cpp
 src/slic3r/GUI/Mcp/Tools/PluginTools.cpp
 src/slic3r/GUI/Mcp/Tools/PresetTools.cpp
