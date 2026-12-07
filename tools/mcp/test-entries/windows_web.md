@@ -699,3 +699,49 @@ conditional one not run.
 
 **Strength:** Strong — nearly every action is checked by an exact reply value and by the effect the page logged,
 with exact counts of press releases.
+
+## `test_view_render`
+`test_view_render.py` · Python
+
+**Tests:** `view_render`, the offscreen picture: that it leaves the window and the user's camera as they were, that
+the camera it replies with draws the same picture when passed back, that `objects_in_view` places each instance
+where the camera projects it, and the preview view's refusals and legend. It covers the editor view (`color_by`, a
+named target framed alone and with `highlight`, `overlay` overhang) and the preview view (`view_type`,
+`layer_range`, `legend`).
+
+**Starts from:** `start(client)` on the Generic Klipper Printer 0.4 nozzle, then a `project_new` of the test's own
+with two cubes of different sizes imported side by side on plate 0. The user's camera is the one the test before
+left; the test reads it from `app_state.camera` before its first render.
+
+**Leaves:** the two cubes on plate 0, sliced; the rendered PNGs under `<datadir>/automation/out`. The camera, the tab
+and the Preview's view type and layers are as the test found them, which is what it checks.
+
+**Decides by:** Exits 1 when a check prints FAIL or on an uncaught exception.
+- The user's view: `app_state.camera` and `app_state.tab` after every render equal those read before the first, and
+  the Preview's view type and layer range after the preview renders equal those before.
+- Editor, `size [800, 600]`, `camera {camera: "top"}`: the reply's width and height are 800 and 600, its camera's
+  `type` is `ortho` and its `elevation` 90, and the PNG at `path` is 800×600.
+- The camera passed back: rendering again with the reply's `camera` (type, `look_at`, position, zoom, elevation,
+  azimuth) gives the same `objects_in_view` pixel boxes to within a pixel.
+- `objects_in_view`: both instances `in_picture`, and the larger cube's `pixel_box` is the larger one in both
+  directions.
+- A named target (`objects: [1]`): `objects_in_view` lists only that instance, centred to within 2% of the
+  picture's size; with `highlight: true` both are listed.
+- `overlay: "overhang"` with `overhang_deg: 45`: the legend's overlay reports an `area_mm2` equal to the two cubes'
+  bottom faces together to within 1%.
+- Preview before slicing: refused with "has no up-to-date slice". After `plate_slice`: `layers.count` equals
+  `plate_slice_stats`'s layer count; with `layer_range [1, 3]`, `layers.first` 1 and `layers.last` 3.
+- `view_type: "feature_type"`: the legend's rows include `Outer wall` and `Sparse infill`; with `legend
+  {"outer_wall": false}`, that row's `visible` is false. An unknown legend key is refused.
+
+**Not checked:**
+- The pixels: no picture is compared with a reference, so colours, shading, the bed's grid and the paint overlays
+  are seen by nobody. Only the PNG's size and the reply are read.
+- The paint overlays (support, seam, color, fuzzy skin): the cubes carry no paint.
+- `show_shells`, `show_modifiers` and `time_mode: "silent"`.
+- Perspective pictures beyond `objects_in_view`'s ordering: the projection matrix's values are not checked.
+- A device without framebuffer objects or MSAA, where the call is refused or falls back: the sweep's runners have
+  both.
+
+**Strength:** Partial — the reply, the untouched user view and the round trip of the camera are exact, but nothing
+looks at the picture itself.

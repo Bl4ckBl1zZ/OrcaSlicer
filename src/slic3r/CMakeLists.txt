@@ -219,6 +219,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/RecordingTools.cpp
     GUI/Mcp/Tools/ToolsCommon.cpp
     GUI/Mcp/Tools/ViewTools.cpp
+    GUI/Mcp/Tools/ViewRenderTools.cpp
     GUI/Mcp/ScreenCapture.cpp
     GUI/Mcp/ScreenCapture.hpp
     GUI/Mcp/PythonScriptsDialog.cpp
@@ -227,10 +228,16 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/MkvWriter.hpp
     GUI/Mcp/ModalTracker.cpp
     GUI/Mcp/ModalTracker.hpp
+    GUI/Mcp/OffscreenRenderer.cpp
+    GUI/Mcp/OffscreenRenderer.hpp
+    GUI/Mcp/PreviewRenderer.cpp
+    GUI/Mcp/PreviewRenderer.hpp
     GUI/Mcp/RecordingSettings.cpp
     GUI/Mcp/RecordingSettings.hpp
     GUI/Mcp/RecordingSink.cpp
     GUI/Mcp/RecordingSink.hpp
+    GUI/Mcp/RenderCamera.cpp
+    GUI/Mcp/RenderCamera.hpp
     GUI/Mcp/UiInspector.cpp
     GUI/Mcp/UiInspector.hpp
     GUI/Mcp/UiRefs.cpp

@@ -93,6 +93,8 @@ void register_printer_tools(CommandCatalog& catalog);   // Printers and prints
 void register_printer_device_tools(CommandCatalog& catalog);
 void register_plugin_tools(CommandCatalog& catalog);
 void register_view_tools(CommandCatalog& catalog);      // View and windows
+// view_render (ViewRenderTools.cpp), which register_view_tools() adds to its place.
+void register_view_render_tools(CommandCatalog& catalog);
 void register_recording_tools(CommandCatalog& catalog); // Recordings, replays and scripts
 void register_gui_tools(CommandCatalog& catalog);       // Driving the GUI
 // Adds the source of the operations the loaded plugins offer (plugin.<plugin>.<name>), which come and go with their

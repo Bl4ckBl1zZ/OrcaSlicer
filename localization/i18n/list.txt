@@ -176,6 +176,7 @@ src/slic3r/GUI/Mcp/Tools/PrinterTools.cpp
 src/slic3r/GUI/Mcp/Tools/ProjectTools.cpp
 src/slic3r/GUI/Mcp/Tools/RecordingTools.cpp
 src/slic3r/GUI/Mcp/Tools/ViewTools.cpp
+src/slic3r/GUI/Mcp/Tools/ViewRenderTools.cpp
 src/slic3r/GUI/Mcp/Printers/PrintSend.cpp
 src/slic3r/GUI/Mcp/Printers/SendConfirm.cpp
 src/slic3r/GUI/Mcp/PythonScriptsDialog.cpp

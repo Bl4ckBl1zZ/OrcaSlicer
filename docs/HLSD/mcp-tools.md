@@ -320,6 +320,7 @@ whose plugin has unloaded, or loaded again since, is refused.
 | `window_open` | Open one of the app's windows or dialogs for a person, as its menu item does | `window`: preferences, plugins, action_replay, preset_bundle, keyboard_shortcuts, setup_wizard, network_test, troubleshoot, tip_of_the_day, about; `tab` and `key` for preferences |
 | `window_list` | The open windows: the main window, then those that don't block the app, then the modal dialogs, the topmost last |  |
 | `window_set` | Size, move, maximize, minimize or raise a window | `target`; `size`, `position`; `state`: normal, maximized, minimized; `raise` |
+| `view_render` | Render a plate offscreen with a camera of its own, the parts or the sliced toolpaths, without changing the window or the user's camera; returns the image, the camera used and where each instance is in the picture | `view`: editor, preview; `plate`; `camera`; `size`; `color_by`, `overlay`, `highlight`, the targets; `view_type`, `time_mode`, `layer_range`, `legend`; `max_dim`, `save_path` |
 
 - **Units.** `window_set` takes sizes and positions in the units `window_list` and `app_state` report: physical
   pixels on Windows, points on macOS, logical pixels on Linux. A negative position is a place on a screen left of or
@@ -344,6 +345,13 @@ whose plugin has unloaded, or loaded again since, is refused.
   replay checks. A `look_at`, `orbit` or `zoom` given right after a tab switch, a new project or a load first waits for
   the fit those queue on the camera, and a `camera` for the view to have drawn at its size; past a short wait the call
   applies its fields anyway and says in a `note` which of the two it did not see.
+- **Rendering.** `view_render` draws into a framebuffer of its own in the 3D views' GL context, on the UI thread, and
+  puts the context's state back, so the window and the user's camera stay as they are. Its `camera` takes
+  `view_set`'s `camera`, `look_at`, `orbit`, `zoom` and `projection`, or `elevation` and `azimuth` or a `position`,
+  and replies with `camera_state`'s fields plus `up`, `near`, `far` and the view and projection matrices, which can
+  be passed back to draw the same picture again. The editor view draws the Prepare view's volumes of the plate in
+  plain colours; the preview view loads the plate's slice into a toolpath viewer of its own, so the Preview tab's
+  legend and layers are left alone, and is refused, as `plate_slice_stats` is, without an up-to-date slice.
 
 ### Recordings, replays and scripts
 
@@ -505,6 +513,10 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
 | `view_set` | `view_type` | the Preview legend's color schemes: summary, feature_type, color_print, speed, actual_speed, height, width, volumetric_flow_rate, actual_volumetric_flow_rate, layer_time_linear, layer_time_logarithmic, fan_speed, temperature, pressure_advance, acceleration, jerk |
 | `window_open` | `window` | preferences, plugins, action_replay, preset_bundle, keyboard_shortcuts, setup_wizard, network_test, troubleshoot, tip_of_the_day, about |
 | `window_set` | `state` | normal, maximized, minimized |
+| `view_render` | `view` | editor, preview |
+| `view_render` | `color_by` | filament, object, type |
+| `view_render` | `overlay` | support_paint, seam_paint, color_paint, fuzzy_skin_paint, overhang |
+| `view_render` | `view_type` | as `view_set`'s |
 | `recording_start` | `target` | main, canvas |
 | `mouse_gesture` | `action` | move, down, up, click, drag, wheel |
 | `gizmo_pick_file` | `action` | svg_change, svg_save_as, texture_import |
@@ -894,8 +906,8 @@ How the actions are made and found is in mcp-server.md, Speed Dial catalog.
 
 Each command runs under a guard (mcp-server.md, Threading):
 
-- **Inspect**, 31 commands: the lists and reads, `app_state`, `app_wait`, `app_log`, `printer_status`,
-  `window_screenshot`, `widget_list`, `replay_export` and the three recording commands. They run behind a
+- **Inspect**, 32 commands: the lists and reads, `app_state`, `app_wait`, `app_log`, `printer_status`,
+  `window_screenshot`, `view_render`, `widget_list`, `replay_export` and the three recording commands. They run behind a
   modal dialog and inside another call.
 - **Recover**, 9 commands: `job_cancel`, `window_set`, `dialog_answer`, `dialog_auto_answer`, and the input
   commands that act on what is on screen, `widget_click`, `widget_set_value`, `keyboard_press`,
@@ -908,10 +920,10 @@ Each command runs under a guard (mcp-server.md, Threading):
 Access labels, which `tools/list` sends as MCP's annotations (mcp-server.md, Tool catalog, says why each is
 set as it is):
 
-- **read_only**, 27 commands: `tool_list`, `tool_describe`, `action_list`, `app_state`, `app_wait`, `app_log`,
+- **read_only**, 28 commands: `tool_list`, `tool_describe`, `action_list`, `app_state`, `app_wait`, `app_log`,
   `preferences_get`, `project_get_settings`, `filament_list`, `object_list`, `plate_get_settings`, `plate_list`,
   `plate_slice_stats`, `preset_list`, `settings_list`, `settings_list_pages`, `settings_get`, `printer_list_models`, `printer_status`,
-  `printer_device_list`, `printer_device_status`, `plugin_list`, `window_list`, `window_screenshot`, `script_list_api`, `script_describe_api` and `widget_list`. These are idempotent too, and so
+  `printer_device_list`, `printer_device_status`, `plugin_list`, `window_list`, `window_screenshot`, `view_render`, `script_list_api`, `script_describe_api` and `widget_list`. These are idempotent too, and so
   is `dialog_auto_answer`.
 - **destructive**, 3: `preset_delete` and `plugin_uninstall`, whose every call removes what a person made,
   with no undo, and `print_stop`, which ends a print with no question.

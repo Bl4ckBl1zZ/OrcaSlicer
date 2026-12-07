@@ -8070,6 +8070,262 @@
   },
   {
    "completion": "immediate",
+   "description": "Draw a plate offscreen with a camera of its own and return the picture, downscaled to `max_dim` on the long edge, plus the full-size PNG written to `save_path` (or the session's output folder). The window and the user's camera do not change. view editor draws the plate's parts in plain colours (color_by), modifiers translucent, with optionally a paint channel or the overhangs over them; named targets are framed and drawn alone, or orange among the rest with highlight. view preview draws the plate's toolpaths from its up-to-date slice with the Preview's view_type, legend rows and layer_range, and leaves the Preview tab as it is. Reply: camera (`app_state`'s camera fields with up, near, far and the row-major view_matrix and projection_matrix, which map a pixel back to a ray: u right, v down from the top-left corner), objects_in_view (each instance's pixel and pixel_box), the legend of the colours drawn, layers (preview) and path. To capture what the window shows, `window_screenshot`.",
+   "destructive": false,
+   "group": "View and windows",
+   "guard": "inspect",
+   "has_own_action": false,
+   "idempotent": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "camera": {
+      "description": "The picture's own camera; the user's is neither read nor moved. The reply's camera may be passed back.",
+      "properties": {
+       "azimuth": {
+        "description": "Degrees around Z: 0 looks from +X, -90 from the front (-Y).",
+        "type": "number"
+       },
+       "camera": {
+        "description": "Direction, as `view_set`'s camera (default iso).",
+        "enum": [
+         "iso",
+         "top",
+         "bottom",
+         "front",
+         "rear",
+         "left",
+         "right"
+        ],
+        "type": "string"
+       },
+       "elevation": {
+        "description": "Degrees above the bed's plane, -90 to 90; with azimuth, in place of camera.",
+        "type": "number"
+       },
+       "look_at": {
+        "description": "`[x, y, z]` mm to look at; default the middle of what is framed.",
+        "items": {
+         "type": "number"
+        },
+        "type": "array"
+       },
+       "orbit": {
+        "description": "`[yaw, pitch]` degrees from the direction, as `view_set` turns it.",
+        "items": {
+         "type": "number"
+        },
+        "type": "array"
+       },
+       "position": {
+        "description": "`[x, y, z]` mm the eye looks from, towards `look_at`; sets the direction.",
+        "items": {
+         "type": "number"
+        },
+        "type": "array"
+       },
+       "projection": {
+        "description": "Projection, as `view_set` names it. Default ortho for an axis direction, else perspective.",
+        "enum": [
+         "perspective",
+         "orthographic"
+        ],
+        "type": "string"
+       },
+       "type": {
+        "description": "Projection, as the reply's camera gives it.",
+        "enum": [
+         "perspective",
+         "ortho"
+        ],
+        "type": "string"
+       },
+       "zoom": {
+        "description": "Picture pixels per mm at `look_at`'s depth (everywhere, if ortho); default fits what is framed.",
+        "exclusiveMinimum": 0,
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "color_by": {
+      "description": "Editor: the parts' colours (default filament).",
+      "enum": [
+       "filament",
+       "object",
+       "type"
+      ],
+      "type": "string"
+     },
+     "highlight": {
+      "description": "Editor: draw the named targets orange among the rest, rather than alone.",
+      "type": "boolean"
+     },
+     "include_image": {
+      "description": "Return the image itself (default true); false returns only the path.",
+      "type": "boolean"
+     },
+     "instance_ids": {
+      "description": "The instances' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "instances": {
+      "description": "`[[object, instance], ...]`",
+      "items": {
+       "type": "array"
+      },
+      "type": "array"
+     },
+     "layer_range": {
+      "description": "Preview: `[first, last]` layers, 1-based.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "legend": {
+      "additionalProperties": {
+       "type": "boolean"
+      },
+      "description": "Preview: legend rows shown (true) or hidden (false), keyed as `view_set`'s legend.",
+      "type": "object"
+     },
+     "max_dim": {
+      "description": "Long edge of the returned image.",
+      "maximum": 2000,
+      "minimum": 256,
+      "type": "integer"
+     },
+     "object_ids": {
+      "description": "The objects' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "objects": {
+      "description": "Object indices.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "overhang_deg": {
+      "description": "Editor, overlay overhang: faces within this angle of facing down (default 45).",
+      "maximum": 90,
+      "minimum": 0,
+      "type": "number"
+     },
+     "overlay": {
+      "description": "Editor: drawn over the parts.",
+      "enum": [
+       "support_paint",
+       "seam_paint",
+       "color_paint",
+       "fuzzy_skin_paint",
+       "overhang"
+      ],
+      "type": "string"
+     },
+     "overwrite": {
+      "description": "Replace an existing `save_path`.",
+      "type": "boolean"
+     },
+     "part_ids": {
+      "description": "The parts' ids in `object_list`.",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "parts": {
+      "description": "`[[object, part], ...]`",
+      "items": {
+       "type": "array"
+      },
+      "type": "array"
+     },
+     "plate": {
+      "description": "Plate index; default the current plate.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "save_path": {
+      "description": "Absolute .png path for the full-size image.",
+      "type": "string"
+     },
+     "show_bed": {
+      "description": "The plate with a 10 mm grid and the axes (default true).",
+      "type": "boolean"
+     },
+     "show_modifiers": {
+      "description": "Editor: modifiers, negative parts and support blockers and enforcers (default true).",
+      "type": "boolean"
+     },
+     "show_shells": {
+      "description": "Preview: the sliced objects, translucent.",
+      "type": "boolean"
+     },
+     "size": {
+      "description": "`[width, height]` pixels, 64 to 4096 (default `[1024, 768]`).",
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "time_mode": {
+      "description": "Preview: the time estimate the legend gives.",
+      "enum": [
+       "normal",
+       "silent"
+      ],
+      "type": "string"
+     },
+     "view": {
+      "description": "The parts (default) or the sliced toolpaths.",
+      "enum": [
+       "editor",
+       "preview"
+      ],
+      "type": "string"
+     },
+     "view_type": {
+      "description": "Preview: the color scheme (default feature type).",
+      "enum": [
+       "summary",
+       "feature_type",
+       "color_print",
+       "speed",
+       "actual_speed",
+       "height",
+       "width",
+       "volumetric_flow_rate",
+       "actual_volumetric_flow_rate",
+       "layer_time_linear",
+       "layer_time_logarithmic",
+       "fan_speed",
+       "temperature",
+       "pressure_advance",
+       "acceleration",
+       "jerk"
+      ],
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "key": "view_render",
+   "listed": true,
+   "open_world": false,
+   "operations": [],
+   "read_only": true,
+   "title": "Render the view"
+  },
+  {
+   "completion": "immediate",
    "description": "Capture what OrcaSlicer shows and return it as an image, downscaled to `max_dim` on the long edge (default 1280), plus the full-size PNG written to `save_path` (or the session's output folder). `target: \"main\"` (the main window), \"canvas\" (the visible 3D view exactly as rendered: scene, toolpaths, toolbars, ImGui panels; on the Design tab its view), \"dialog\" (the topmost modal dialog), or a ref: a window's from `window_list` (one that is not modal, say), or a widget's from `widget_list`, cropped to that widget (a page element's ref captures its whole web view). The result says when parts may differ from the screen (approximate). Point the view first with `view_set`.",
    "destructive": false,
    "group": "Recordings, replays and scripts",
