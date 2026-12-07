@@ -10,6 +10,7 @@
 #include "slic3r/GUI/Mcp/JobRegistry.hpp"
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
 #include "slic3r/GUI/Mcp/McpCore.hpp"
+#include "slic3r/GUI/Mcp/McpSafety.hpp"
 #include "slic3r/GUI/Mcp/McpTargets.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
@@ -268,6 +269,8 @@ ToolResult set_plate_settings(const json& args, ToolContext& ctx)
     const json values_in = args.value("values", json::object());
     if (values_in.empty())
         throw ToolFailure("values must be a non-empty object {key: value}");
+    // The settings an agent may not write (McpSafety.hpp).
+    check_config_writes(ctx, values_in);
     int  index = -1;
     json reply = ctx.run_ui([&]() -> json {
         for (auto it = values_in.begin(); it != values_in.end(); ++it)
@@ -1986,6 +1989,10 @@ void register_plate_tools(CommandCatalog& catalog)
                        {"remove", array_prop(object_schema({{"layer", layer}, {"z", z}}), "Codes to remove, by layer or z.")},
                        {"clear", prop("boolean", "Remove every code on the plate first.")}}),
         [](const json& args, ToolContext& ctx) {
+            // Custom G-code is text the printer runs as it is: an agent adds it only while the user allows it (McpSafety.hpp).
+            for (const json& item : args.value("add", json::array()))
+                if (item.is_object() && item.value("type", std::string()) == "custom")
+                    check_gcode_text(ctx, "custom_gcode");
             // A setting changed just before is applied by an update scheduled a moment later, which may
             // invalidate the plate.
             poll_ui(

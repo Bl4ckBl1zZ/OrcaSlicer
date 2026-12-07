@@ -6,6 +6,7 @@
 #include "JobRegistry.hpp"
 #include "McpCore.hpp"
 #include "McpRecorder.hpp"
+#include "McpSafety.hpp"
 #include "ModalTracker.hpp"
 #include "UiInspector.hpp"
 #include "UiInvoker.hpp"
@@ -193,6 +194,8 @@ bool AutomationRuntime::start(std::string& err)
                                          const std::string& button) { rule_answered(layer, title, message, pattern, button); });
         m_web_presses = std::make_shared<WebPresses>();
         m_modals->set_before_press([this] { release_web_presses(m_web_presses, nullptr); });
+        // The folders the calls' file arguments may name (McpSafety.hpp).
+        install_path_limits();
         BOOST_LOG_TRIVIAL(info) << "Automation runtime started";
     }
     return true;

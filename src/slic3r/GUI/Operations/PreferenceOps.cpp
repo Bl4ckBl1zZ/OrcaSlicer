@@ -211,6 +211,13 @@ std::vector<Preference> build_table()
                {L("Print jobs and stops that AI agents ask for go ahead without the confirmation window. Applies only while AI "
                   "agents may send print jobs.")})
         .refused = printers_refused;
+    // Whether agents may write G-code text (Mcp/McpSafety.hpp). Only the person decides, as for the printers.
+    // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+    t.checkbox("mcp_allow_gcode_edit", L("Allow AI agents to edit G-code settings"),
+               {L("AI agents connected to the MCP server may change the custom G-code of your presets, such as the machine start "
+                  "and end G-code, and may open projects whose G-code differs from your presets. The printer runs this G-code as "
+                  "it is.")})
+        .refused = L("%1%: only the user decides whether AI agents may edit G-code.");
     // The switch that lets Python scripts run unrestricted is changed only in its own window, hidden from automation, so
     // its row has no control named after a key and is not in this table.
 

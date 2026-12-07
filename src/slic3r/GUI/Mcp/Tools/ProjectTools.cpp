@@ -6,8 +6,10 @@
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
 #include "slic3r/GUI/Mcp/JobRegistry.hpp"
 #include "slic3r/GUI/Mcp/McpPaths.hpp"
+#include "slic3r/GUI/Mcp/McpSafety.hpp"
 #include "slic3r/GUI/Mcp/McpTargets.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/Mcp/ProjectLoadGuard.hpp"
 #include "slic3r/GUI/ActionRegistry.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
@@ -38,6 +40,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <exception>
 #include <functional>
 #include <initializer_list>
 #include <map>
@@ -84,6 +88,54 @@ Ops::UnsavedChanges unsaved_changes_answer(bool discard) { return discard ? Ops:
 
 // What a command that replaces the project adds to the refusal of unsaved changes.
 constexpr const char* kUnsavedChangesHint = "project_save first, or pass discard_changes: true.";
+
+} // namespace
+
+namespace {
+
+// Closes a project an agent opened whose contents the guard refuses: the presets' unsaved changes it made are dropped
+// and an empty project takes its place.
+void close_refused_project(Plater& plater)
+{
+    if (wxGetApp().has_current_preset_changes())
+        wxGetApp().discard_current_preset_changes();
+    plater.new_project(Ops::Prompts::Skip, /*silent=*/true);
+}
+
+// After an agent's call opened a project: refuses the G-code it brought, unless `trust`, closing the project again;
+// puts its scripts, plug-ins and network settings back to the user's and removes those of its objects. Adds what
+// changed to `reply`.
+void guard_loaded_project(Plater& plater, const LoadGuard::Library& library, bool trust, const std::string& path, json& reply)
+{
+    try {
+        if (!trust) {
+            if (const std::vector<LoadGuard::Finding> code = LoadGuard::foreign_code(library, plater.model()); !code.empty()) {
+                close_refused_project(plater);
+                const bool allowed = gcode_edit_allowed();
+                json       details{{"code", "untrusted_gcode"}, {"path", path}, {"settings", LoadGuard::to_json(code)},
+                                   {"gcode_edit_allowed", allowed}};
+                if (allowed)
+                    details["trust_with"] = {{"trust_embedded_gcode", true}};
+                throw ToolFailure("The project brings G-code that differs from the user's presets, so it was closed again. " +
+                                      std::string(allowed ? "Open it with trust_embedded_gcode: true if the user trusts the file." :
+                                                            "The user opens it, or allows AI agents to edit G-code in Preferences, "
+                                                            "AI features; no tool can change that."),
+                                  std::move(details));
+            }
+        }
+        const std::vector<LoadGuard::Finding> reset    = LoadGuard::reset_unsafe(library);
+        const std::vector<LoadGuard::Finding> stripped = LoadGuard::strip_model(plater.model(), 0, trust);
+        if (!reset.empty())
+            reply["reset"] = LoadGuard::to_json(reset);
+        if (!stripped.empty())
+            reply["stripped"] = LoadGuard::to_json(stripped);
+    } catch (const ToolFailure&) {
+        throw;
+    } catch (const std::exception& e) {
+        close_refused_project(plater);
+        throw ToolFailure(std::string("The project was closed again: its settings could not be checked: ") + e.what());
+    }
+}
 
 } // namespace
 
@@ -145,10 +197,16 @@ void register_project_tools(CommandCatalog& catalog)
         "with unsaved changes the app asks first (`blocked_by_dialog`), whatever `discard_changes` says. `project_import` adds "
         "models, or a project's objects alone, to the current project. Called with no arguments it is Load Project: the "
         "Open dialog asks for the file (`blocked_by_dialog`), after asking about the unsaved changes. Reply: opened (project "
-        "or gcode), and objects, names and plates for a project, path for a G-code.",
+        "or gcode), and objects, names and plates for a project, path for a G-code.\n"
+        "An agent's call checks what a project brought (docs/HLSD/mcp-server.md, Safety gates): G-code text in its presets or "
+        "project settings that differs from the user's presets, or custom G-code on its plates, closes it again and is refused "
+        "(`untrusted_gcode`, details `settings`) unless `trust_embedded_gcode`; post-processing scripts, plug-ins and the print "
+        "host's settings are put back to the user's (reply `reset`), and the objects' own such settings removed (`stripped`).",
         object_schema({{"path", prop("string", "Absolute path of a .3mf project, or of a G-code file (.gcode, .bgcode).")},
                        {"discard_changes", prop("boolean", "Drop the project's unsaved changes rather than fail when a project "
-                                                           "replaces it.")}},
+                                                           "replaces it.")},
+                       {"trust_embedded_gcode", prop("boolean", "Keep the G-code the project brought. Refused (`forbidden_key`) "
+                                                                "unless the user allows AI agents to edit G-code.")}},
                       {"path"}),
         [](const json& args, ToolContext& ctx) {
             AutomationRuntime& runtime = ctx.runtime();
@@ -161,6 +219,11 @@ void register_project_tools(CommandCatalog& catalog)
                 throw ToolFailure("project_open opens a .3mf project or a G-code file; project_import adds models to the project");
             // A run the user let drop unsaved changes (Run Script's "don't save") counts as discard_changes.
             const bool discard = arg_bool(args, "discard_changes", false) || runtime.jobs().discard_allowed_in(ctx.lineage());
+            // What an agent's load may bring in (ProjectLoadGuard.hpp); a person's pick is not checked.
+            const bool guard = !ctx.person();
+            const bool trust = arg_bool(args, "trust_embedded_gcode", false);
+            if (trust)
+                check_gcode_text(ctx, "trust_embedded_gcode");
             json out = ctx.run_ui([&]() -> json {
                 Plater& plater = ui_plater();
                 if (gcode) {
@@ -170,11 +233,14 @@ void register_project_tools(CommandCatalog& catalog)
                 Ops::OpenProjectArgs open;
                 open.path    = *path;
                 open.unsaved = unsaved_changes_answer(discard);
-                const Ops::Outcome<Ops::ProjectSummary> opened = Ops::open_project(open);
+                const LoadGuard::Library                library = guard ? LoadGuard::snapshot() : LoadGuard::Library();
+                const Ops::Outcome<Ops::ProjectSummary> opened  = Ops::open_project(open);
                 if (!opened)
                     throw refused(opened.refusal(), kUnsavedChangesHint);
                 json o      = project_json(opened.value());
                 o["opened"] = "project";
+                if (guard)
+                    guard_loaded_project(plater, library, trust, path_to_utf8(*path), o);
                 return o;
             });
             settle(ctx);
@@ -245,6 +311,14 @@ void register_project_tools(CommandCatalog& catalog)
                 json o      = objects_summary(plater);
                 o["opened"] = "models";
                 o["added"]  = imported.value().added;
+                // The added objects' settings that an agent may not write itself (ProjectLoadGuard.hpp).
+                if (!ctx.person()) {
+                    const std::size_t count = plater.model().objects.size(), added = std::size_t(imported.value().added);
+                    const std::vector<LoadGuard::Finding> stripped =
+                        LoadGuard::strip_model(plater.model(), count >= added ? count - added : 0, gcode_edit_allowed());
+                    if (!stripped.empty())
+                        o["stripped"] = LoadGuard::to_json(stripped);
+                }
                 if (!imported.value().archives.empty()) {
                     json archives = json::array();
                     for (const Ops::ImportedArchive& archive : imported.value().archives)

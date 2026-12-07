@@ -7,6 +7,8 @@
 // from the presets' and the settings mode's menu items.
 
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
+#include "slic3r/GUI/Mcp/McpPaths.hpp"
+#include "slic3r/GUI/Mcp/McpSafety.hpp"
 #include "slic3r/GUI/Mcp/McpTargets.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/ActionRegistry.hpp"
@@ -418,6 +420,9 @@ std::vector<std::string> project_offered(const std::string& key)
 
 ToolResult set_project_values(const json& values_in, ToolContext& ctx, bool flushing)
 {
+    // The settings an agent may not write (McpSafety.hpp): none is a project option today, but the gate stands at every
+    // write.
+    check_config_writes(ctx, values_in);
     DynamicPrintConfig before;
     DynamicPrintConfig values; // checked, in the form project_settings() reads them
     // The matrix to write, given whole or as one entry of `basis`'s matrix.
@@ -2458,6 +2463,8 @@ void register_preset_tools(CommandCatalog& catalog)
             const bool reset_all = arg_bool(args, "reset_all", false);
             if (values_in.empty() && !reset_all)
                 throw ToolFailure("values must be a non-empty object {key: value}, unless reset_all is true");
+            // The settings an agent may not write (McpSafety.hpp).
+            check_config_writes(ctx, values_in);
             if (args.contains("reset_to") && std::none_of(values_in.begin(), values_in.end(), [](const json& v) { return v.is_null(); }))
                 throw ToolFailure("reset_to applies to the keys given as null");
             json result = ctx.run_ui([&]() -> json {
@@ -2620,6 +2627,18 @@ void register_preset_tools(CommandCatalog& catalog)
                                             " without a dialog, " + imported)}),
                     [](const json& args) { return MenuItems::import_configs(args); }));
     import_configs.input_schema = with_silent(std::move(import_configs.input_schema), person_forms(import_configs));
+    // An agent's import is refused for a file that sets what the agent may not write itself (McpSafety.hpp).
+    import_configs.run = [run = std::move(import_configs.run)](const json& args, ToolContext& ctx) {
+        if (!ctx.person() && args.contains("path") && args["path"].is_string()) {
+            std::string err;
+            if (const auto path = resolve_input_path(args["path"].get<std::string>(), err))
+                ctx.run_ui([&]() -> json {
+                    check_preset_file(ctx, path_to_utf8(*path));
+                    return json();
+                });
+        }
+        return run(args, ctx);
+    };
     catalog.add(std::move(import_configs));
 
     // Ruling 16: the dialog opens on every call, and the caller answers it.

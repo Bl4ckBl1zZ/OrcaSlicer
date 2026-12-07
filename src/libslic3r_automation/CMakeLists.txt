@@ -25,6 +25,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/JobRegistry.hpp
     Mcp/McpArguments.cpp
     Mcp/McpArguments.hpp
+    Mcp/McpConfigGuard.cpp
+    Mcp/McpConfigGuard.hpp
     Mcp/McpCore.cpp
     Mcp/McpCore.hpp
     Mcp/McpHttpServer.cpp

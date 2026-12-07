@@ -95,9 +95,43 @@ ToolResult set_filament_colour(const json& args, ToolContext& ctx)
     }));
 }
 
+// What prints with the 1-based physical `slot`, as the object list shows it: the objects whose own filament it is with
+// a part that takes the object's (an object without one has the first), the parts and modifiers set to it, the layer
+// ranges set to it and the parts painted with it. Objects and parts by index and id. UI thread.
+json filament_used_by(const Model& model, int slot)
+{
+    json objects = json::array(), parts = json::array(), ranges = json::array(), paint = json::array();
+    for (std::size_t o = 0; o < model.objects.size(); ++o) {
+        const ModelObject& object   = *model.objects[o];
+        const int          own      = object.config.has("extruder") && object.config.extruder() > 0 ? object.config.extruder() : 1;
+        bool               inherits = false;
+        for (std::size_t v = 0; v < object.volumes.size(); ++v) {
+            const ModelVolume& volume = *object.volumes[v];
+            const int          set    = volume.config.has("extruder") ? volume.config.extruder() : 0;
+            const json         part{{"object", o}, {"object_id", object.id().id}, {"part", v}, {"part_id", volume.id().id}};
+            if (set == slot && (volume.is_model_part() || volume.is_modifier()))
+                parts.push_back(part);
+            if (set == 0 && volume.is_model_part())
+                inherits = true;
+            if (volume.is_mm_painted()) {
+                const std::vector<std::size_t> painted = volume.get_extruders_from_multi_material_painting();
+                if (std::find(painted.begin(), painted.end(), std::size_t(slot - 1)) != painted.end())
+                    paint.push_back(part);
+            }
+        }
+        if (inherits && own == slot)
+            objects.push_back({{"object", o}, {"object_id", object.id().id}});
+        for (const auto& [range, config] : object.layer_config_ranges)
+            if (config.has("extruder") && config.extruder() == slot)
+                ranges.push_back({{"object", o}, {"object_id", object.id().id}, {"z_min", range.first}, {"z_max", range.second}});
+    }
+    return {{"objects", std::move(objects)}, {"parts", std::move(parts)}, {"layer_ranges", std::move(ranges)}, {"paint", std::move(paint)}};
+}
+
 // filament_list: the filament list as the sidebar shows it, a row per slot in config order (the physical filaments,
-// then the mixed ones), with the flushing its Flushing volumes and Purge mode buttons set. UI thread.
-json filament_list()
+// then the mixed ones), with the flushing its Flushing volumes and Purge mode buttons set; with `used_by`, what prints
+// with each physical filament. UI thread.
+json filament_list(bool used_by = false)
 {
     Sidebar&                        sidebar    = ui_plater().sidebar();
     PresetBundle&                   bundle     = *wxGetApp().preset_bundle;
@@ -114,6 +148,8 @@ json filament_list()
             std::string       display;
             row["preset"] = name;
             row["type"]   = preset != nullptr ? preset->config.get_filament_type(display) : std::string();
+            if (used_by)
+                row["used_by"] = filament_used_by(ui_plater().model(), int(i) + 1);
             rows.push_back(std::move(row));
             continue;
         }
@@ -176,6 +212,38 @@ AppActionRunResult filament_add_command(const json&)
         return slot_refused(added.refusal());
     // TRN %1% is a filament slot number.
     return filament_reply(format_wxstr(_L("Added filament slot %1%."), added.value()), {{"filament_slot", added.value()}});
+}
+
+// filament_add's `preset` and `colour`, given to the slot it added, `slot` (1-based), as `preset_select` and
+// `filament_set_colour` give them; adds what the slot has to `reply`.
+void dress_added_slot(int slot, const json& args, ToolContext& ctx, json& reply)
+{
+    if (args.contains("preset"))
+        reply.update(ctx.run_ui([&]() -> json {
+            ui_plater();
+            Ops::ResolvePresetArgs resolve;
+            resolve.kind          = Ops::PresetKind::Filament;
+            resolve.name          = arg_string(args, "preset");
+            resolve.filament_slot = slot;
+            const Ops::Outcome<Ops::ResolvedPreset> resolved = Ops::resolve_preset(resolve);
+            if (!resolved)
+                throw refused(resolved.refusal());
+            Ops::AssignFilamentArgs assign;
+            assign.filament_slot = slot;
+            assign.preset        = resolved.value().name;
+            // A new slot's preset is no switch of the preset a tab edits, so nothing is asked.
+            assign.changes = Ops::PresetChanges::Transfer;
+            const Ops::Outcome<std::string> assigned = Ops::assign_filament_preset(assign);
+            if (!assigned)
+                throw refused(assigned.refusal());
+            return json{{"preset", assigned.value()}};
+        }));
+    if (args.contains("colour")) {
+        const ToolResult coloured = set_filament_colour(json{{"filament_slot", slot}, {"colour", args["colour"]}}, ctx);
+        reply["colour"]           = coloured.data.value("colour", std::string());
+    } else if (args.contains("preset")) {
+        settle(ctx);
+    }
 }
 
 AppActionRunResult filament_delete_command(const json& args)
@@ -293,25 +361,50 @@ void register_filament_tools(CommandCatalog& catalog)
         "`flush_multiplier` (one per nozzle), `flush_volumes_matrix` (per nozzle, slots x slots from row to column in config "
         "order over every slot, before the multiplier: the dialog shows each entry multiplied by its nozzle's multiplier, "
         "and the G-code purges that product) and `prime_volume_mode`, with `prime_volume_modes` where the printer offers a "
-        "choice. The printer keeps all of it across new projects and restarts; a saved project keeps its own.",
-        object_schema({}),
-        [](const json&, ToolContext& ctx) {
-            return ToolResult::ok(ctx.run_ui([] {
+        "choice. The printer keeps all of it across new projects and restarts; a saved project keeps its own. With "
+        "`used_by`, each physical filament's row says what prints with it: `used_by` {objects (whose own filament it is, "
+        "with a part that takes the object's), parts (parts and modifiers set to it), `layer_ranges` (with `z_min` and "
+        "`z_max`), paint (parts painted with it)}, each by index and id.",
+        object_schema({{"used_by", prop("boolean", "Add what prints with each physical filament.")}}),
+        [](const json& args, ToolContext& ctx) {
+            const bool used_by = arg_bool(args, "used_by", false);
+            return ToolResult::ok(ctx.run_ui([used_by] {
                 ui_plater();
-                return filament_list();
+                return filament_list(used_by);
             }));
         }));
-    catalog.add(reaching({"add_filament_slot"},
+    NativeCommand add_slot = reaching({"add_filament_slot"},
                          own_action(menu_command("filament_add", L("Add Filament Slot"),
                                                 "Add a filament slot, as the + button above the filament list does. It takes the next "
                                                 "colour and the last slot's preset (change them with `filament_set_colour` and "
                                                 "`preset_select` `filament_slot`). It goes after the physical slots: mixed "
                                                 "filaments move up by one, and objects on them follow. The slots are independent "
-                                                "of the printer's extruders, so a toolchanger adds one too. Reply: "
+                                                "of the printer's extruders, so a toolchanger adds one too. With `preset` and "
+                                                "`colour` the new slot takes them, as `preset_select` and `filament_set_colour` "
+                                                "give them; the slot stays added when either is refused. Reply: "
                                                 "`filament_slot` (the new slot) and `filament_slots` (how many the project "
-                                                "has).",
-                                                object_schema({}), json(), filament_add_command),
-                                    L("Filament"), "add_filament")));
+                                                "has), and the slot's preset and colour where given.",
+                                                object_schema({{"preset", prop("string", "The new slot's filament preset, as "
+                                                                                         "`preset_select` takes its name.")},
+                                                               {"colour", prop("string", "The new slot's colour, #RRGGBB.")}}),
+                                                json(), filament_add_command),
+                                    L("Filament"), "add_filament"));
+    // `preset` and `colour` are a call's: the button's pick adds the slot as it is.
+    add_slot.run = [added = std::move(add_slot.run)](const json& args, ToolContext& ctx) -> ToolResult {
+        if (ctx.person() || (!args.contains("preset") && !args.contains("colour")))
+            return added(args, ctx);
+        if (args.contains("colour") && !args["colour"].is_string())
+            throw ToolFailure("colour must be #RRGGBB");
+        json plain = args;
+        plain.erase("preset");
+        plain.erase("colour");
+        ToolResult result = added(plain, ctx);
+        if (result.is_error)
+            return result;
+        dress_added_slot(result.data.value("filament_slot", 0), args, ctx, result.data);
+        return result;
+    };
+    catalog.add(std::move(add_slot));
     catalog.add(reaching(
         {"delete_filament_slot"},
         own_action(menu_command("filament_delete", L("Delete Filament Slot"),
@@ -458,19 +551,38 @@ void register_filament_tools(CommandCatalog& catalog)
         "`flush_volumes_matrix` (per nozzle, slots x slots from row to column in config order over every slot, before the "
         "multiplier; whole, or one entry as `{index, value}`; a mixed filament's entries, which are never flushed, must be "
         "given as they are) and `prime_volume_mode` (one of `filament_list`'s `prime_volume_modes`). A colour change "
-        "(`filament_set_colour`) can recalculate the matrix, so set it after the colours. Values are checked before "
-        "anything changes. Reply: applied and changed.",
+        "(`filament_set_colour`) can recalculate the matrix, so set it after the colours. With `auto`, the matrix is "
+        "recalculated from the filaments' colours and properties first, as the Flushing volumes dialog's Auto-calculate "
+        "does, and the values given apply after it. Values are checked before anything changes. Reply: applied and "
+        "changed, and `flush_volumes_matrix` afterwards with `auto`.",
         object_schema({{"flush_multiplier", {{"type", {"number", "array"}}, {"description", "One value, or one per nozzle."}}},
                        {"flush_volumes_matrix", {{"type", {"array", "object"}}, {"description", "The whole matrix, or `{index, value}`."}}},
-                       {"prime_volume_mode", prop("string", "The purge mode, e.g. \"Default\".")}}),
+                       {"prime_volume_mode", prop("string", "The purge mode, e.g. \"Default\".")},
+                       {"auto", prop("boolean", "Recalculate the whole matrix first, for every nozzle, as Auto-calculate does.")}}),
         [](const json& args, ToolContext& ctx) {
             json values = json::object();
             for (const char* key : {"flush_multiplier", "flush_volumes_matrix", "prime_volume_mode"})
                 if (args.contains(key))
                     values[key] = args[key];
-            if (values.empty())
-                throw ToolFailure("Give flush_multiplier, flush_volumes_matrix or prime_volume_mode");
-            return set_project_values(values, ctx, true);
+            const bool recalculate = arg_bool(args, "auto", false);
+            if (values.empty() && !recalculate)
+                throw ToolFailure("Give flush_multiplier, flush_volumes_matrix, prime_volume_mode or auto");
+            if (!recalculate)
+                return set_project_values(values, ctx, true);
+            ctx.run_ui([] {
+                ui_plater().sidebar().auto_calc_flushing_volumes(-1);
+                return json();
+            });
+            settle(ctx);
+            ToolResult result = values.empty() ? ToolResult::ok({{"applied", json::array()}, {"changed", json::array()}}) :
+                                                 set_project_values(values, ctx, true);
+            if (result.is_error)
+                return result;
+            result.data["flush_volumes_matrix"] = ctx.run_ui([] {
+                const DynamicPrintConfig settings = project_settings();
+                return json(settings.option<ConfigOptionFloats>("flush_volumes_matrix")->values);
+            });
+            return result;
         }));
 
     const std::string ams = "Synchronize the filament list from the connected printer's AMS.";

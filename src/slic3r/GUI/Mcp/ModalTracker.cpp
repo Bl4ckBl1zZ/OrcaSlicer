@@ -1075,6 +1075,9 @@ int answer_picker(wxDialog* dialog, const AutoAnswerRule& rule, std::string& why
     } else if (files != nullptr ? !boost::filesystem::is_regular_file(path, ec) : !boost::filesystem::is_directory(path, ec)) {
         why = (files != nullptr ? "file not found: " : "folder not found: ") + rule.path;
         return wxID_CANCEL;
+    } else if (!resolve_input_path(rule.path, why)) {
+        // Inside the folders an agent may read (McpSafety.hpp).
+        return wxID_CANCEL;
     }
     const wxString chosen = wxString::FromUTF8(rule.path);
 #ifdef __WXGTK__
