@@ -967,8 +967,8 @@ Each command runs under a guard (mcp-server.md, Threading):
 Access labels, which `tools/list` sends as MCP's annotations (mcp-server.md, Tool catalog, says why each is
 set as it is):
 
-- **read_only**, 31 commands: `tool_list`, `tool_describe`, `action_list`, `app_state`, `app_wait`, `app_log`,
-  `preferences_get`, `project_get_settings`, `filament_list`, `object_list`, `plate_get_settings`, `plate_list`,
+- **read_only**, 33 commands: `tool_list`, `tool_describe`, `action_list`, `app_state`, `app_wait`, `app_log`,
+  `preferences_get`, `project_get_settings`, `filament_list`, `object_list`, `object_mesh_describe`, `object_paint_stats`, `plate_get_settings`, `plate_list`,
   `plate_slice_stats`, `plate_analyze`, `plate_validate`, `plate_slice_section`, `preset_list`, `settings_list`, `settings_list_pages`, `settings_get`, `printer_list_models`, `printer_status`,
   `printer_device_list`, `printer_device_status`, `plugin_list`, `window_list`, `window_screenshot`, `view_render`, `script_list_api`, `script_describe_api` and `widget_list`. These are idempotent too, and so
   is `dialog_auto_answer`.

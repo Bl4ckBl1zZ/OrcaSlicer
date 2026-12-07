@@ -110,8 +110,9 @@ std::vector<std::string> group_runs(const CommandCatalog& catalog, const std::ve
 // Whether `key` is named as a read: one of its words, between underscores, says what the command reads or waits for.
 bool named_as_read(const std::string& key)
 {
-    static const std::set<std::string> kReadWords{"list", "get",  "describe", "state",     "status",
-                                                  "stats", "log", "wait",     "screenshot"};
+    static const std::set<std::string> kReadWords{"list",  "get", "describe", "state",    "status",  "stats",
+                                                  "log",   "wait", "screenshot", "analyze", "validate", "section",
+                                                  "render"};
     for (std::size_t start = 0; start <= key.size();) {
         const std::size_t end = std::min(key.find('_', start), key.size());
         if (kReadWords.count(key.substr(start, end - start)) != 0)
